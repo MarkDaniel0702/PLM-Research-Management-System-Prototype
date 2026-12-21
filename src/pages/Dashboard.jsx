@@ -3,8 +3,8 @@ import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, CardTitle, ChartCanvas, FilterSelect, Icon, MetricCard } from '../components/ui.jsx';
 import { getUser, useStore } from '../store.js';
-import { TYPES, TYPE_LIST } from '../schema.js';
-import { canAudit, canCreateType, canReports, officialOnly, recordCollege, visibleTypes } from '../perm.js';
+import { TYPES, TYPE_LIST, UNIT } from '../schema.js';
+import { canAudit, canCreateType, canReports, recordCollege, visibleTypes } from '../perm.js';
 import { applyFilters, authorNames, byId, nameOf, pct, timeAgo, visibleRecords } from '../lib/data.js';
 
 const FKEY = 'plm-dash-filters';
@@ -20,7 +20,7 @@ export default function Dashboard() {
   const set = (k) => (v) => { const n = { ...f, [k]: v }; setF(n); sessionStorage.setItem(FKEY, JSON.stringify(n)); };
   const college = scopedCollege || f.college;
 
-  const base = useMemo(() => officialOnly(db, visibleRecords(db, user)), [db, user]);
+  const base = useMemo(() => visibleRecords(db, user), [db, user]);
   const rows = useMemo(() => applyFilters(db, base, { ...f, college }), [db, base, f, college]);
   const count = (t) => rows.filter((r) => r.type === t).length;
 
@@ -44,10 +44,10 @@ export default function Dashboard() {
   const journals = rows.filter((r) => r.type === 'published-journals');
   const byIndex = db.indexing.map((i) => ({ ...i, n: journals.filter((j) => j.indexing === i.id).length }));
   const intl = byIndex.filter((i) => ['scopus', 'wos'].includes(i.id)).reduce((s, i) => s + i.n, 0);
-  const activeColleges = new Set(rows.map((r) => recordCollege(db, r)).filter(Boolean)).size;
+  const activeColleges = new Set(rows.map((r) => recordCollege(db, r)).filter((id) => id && db.colleges.find((c) => c.id === id)?.active !== false)).size; // deactivated courses don't count
 
   // Recent activity from the audit log, scoped to what this user may see
-  const activity = useMemo(() => db.audit.filter((a) => ['create', 'update', 'review', 'approve', 'reject', 'delete'].includes(a.action) && a.recordId && /^[A-Z]{2}-\d+/.test(a.recordId)
+  const activity = useMemo(() => db.audit.filter((a) => ['create', 'update', 'move', 'delete'].includes(a.action) && a.recordId && /^[A-Z]{2}-\d+/.test(a.recordId)
     && (user.role === 'admin' || user.role === 'auditor' ? true : user.role === 'coordinator' ? a.college === user.college && a.kind !== 'employees' : a.userId === user.id)).slice(0, 6), [db.audit, user]);
 
   const addType = TYPE_LIST.find((t) => canCreateType(user, t.id));
@@ -65,8 +65,8 @@ export default function Dashboard() {
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
           <FilterSelect label="Academic year" value={f.year} onChange={set('year')} placeholder="All years" options={db.academicYears.map((y) => y.label)} />
           <FilterSelect label="Semester" value={f.semester} onChange={set('semester')} placeholder="All semesters" options={db.semesters.map((s) => ({ value: s.id, label: s.name }))} />
-          {scopedCollege ? <FilterSelect label="College" value={scopedCollege} onChange={() => {}} placeholder="" options={[{ value: scopedCollege, label: nameOf(db, 'colleges', scopedCollege, 'abbr') }]} style={{ background: '#F7F8FA' }} />
-            : <FilterSelect label="College" value={f.college} onChange={set('college')} placeholder="All colleges" options={db.colleges.map((c) => ({ value: c.id, label: c.abbr }))} />}
+          {scopedCollege ? <FilterSelect label={UNIT.one} value={scopedCollege} onChange={() => {}} placeholder="" options={[{ value: scopedCollege, label: nameOf(db, 'colleges', scopedCollege, 'abbr') }]} style={{ background: '#F7F8FA' }} />
+            : <FilterSelect label={UNIT.one} value={f.college} onChange={set('college')} placeholder={`All ${UNIT.lowerMany}`} options={db.colleges.map((c) => ({ value: c.id, label: c.abbr }))} />}
         </div>
       </div>
 
@@ -77,13 +77,13 @@ export default function Dashboard() {
 
       <div className="grid-charts">
         <Card>
-          <CardTitle title="Outputs per College" sub={ctx} />
-          {perCollege.length ? <ChartCanvas type="bar" summary={`Bar chart of outputs per college: ${perCollege.map(([k, n]) => `${k} ${n}`).join(', ')}`}
+          <CardTitle title={`Outputs per ${UNIT.one}`} sub={ctx} />
+          {perCollege.length ? <ChartCanvas type="bar" summary={`Bar chart of outputs per ${UNIT.lower}: ${perCollege.map(([k, n]) => `${k} ${n}`).join(', ')}`}
             data={{ labels: perCollege.map(([k]) => k), datasets: [{ data: perCollege.map(([, n]) => n), backgroundColor: perCollege.map((_, i) => (i === 0 ? '#1F3A93' : '#6b82c2')), borderRadius: 4, borderSkipped: false }] }}
             options={{ plugins: { tooltip: { callbacks: { label: (c) => ` ${c.raw} output${c.raw !== 1 ? 's' : ''}` } } } }} /> : <NoData />}
         </Card>
         <Card>
-          <CardTitle title="Research Output Trend" sub={`All types · ${college ? nameOf(db, 'colleges', college, 'abbr') : 'all colleges'}${f.semester ? ` · ${nameOf(db, 'semesters', f.semester)}` : ''}`} />
+          <CardTitle title="Research Output Trend" sub={`All types · ${college ? nameOf(db, 'colleges', college, 'abbr') : `all ${UNIT.lowerMany}`}${f.semester ? ` · ${nameOf(db, 'semesters', f.semester)}` : ''}`} />
           <ChartCanvas type="line" summary={`Line chart of outputs by academic year: ${trend.map(([y, n]) => `${y} ${n}`).join(', ')}`}
             data={{ labels: trend.map(([y]) => y.replace(/^(\d{4})-\d{2}(\d{2})$/, '$1-$2')), datasets: [{ data: trend.map(([, n]) => n), borderColor: '#1F3A93', backgroundColor: 'rgba(31,58,147,0.07)', pointBackgroundColor: '#1F3A93', pointRadius: 5, tension: 0.35, fill: true, borderWidth: 2.5 }] }}
             options={{ plugins: { tooltip: { callbacks: { label: (c) => ` ${c.raw} total outputs` } } } }} />
@@ -102,10 +102,10 @@ export default function Dashboard() {
           {activity.length === 0 && <p style={{ fontSize: 14, color: '#5C6B7A', padding: '12px 0' }}>No recent activity yet.</p>}
           {activity.map((a, i) => {
             const rec = db.records.find((r) => r.id === a.recordId);
-            const verb = { create: 'added', update: 'edited', review: 'started reviewing', approve: 'approved', reject: 'rejected', delete: 'deleted' }[a.action];
+            const verb = { create: 'uploaded', update: 'edited', move: 'moved', delete: 'deleted' }[a.action];
             const inner = (
               <>
-                <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#E9EDF7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon name={{ create: 'plus', update: 'edit', review: 'eye', approve: 'check', reject: 'undo', delete: 'trash' }[a.action]} size={14} color="#1F3A93" /></div>
+                <div style={{ width: 32, height: 32, borderRadius: '50%', background: '#E9EDF7', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Icon name={{ create: 'plus', update: 'edit', move: 'layers', delete: 'trash' }[a.action]} size={14} color="#1F3A93" /></div>
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 13.5, lineHeight: 1.4 }}><span style={{ fontWeight: 600 }}>{a.userName}</span> {verb} a <span style={{ color: '#1F3A93' }}>{a.module}</span> record</div>
                   <div style={{ fontSize: 12.5, color: '#5C6B7A', marginTop: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.recordTitle}</div>
@@ -125,10 +125,10 @@ export default function Dashboard() {
             <div style={{ height: 6, background: '#F0F2F4', borderRadius: 99, margin: '2px 0 4px' }}><div style={{ height: '100%', width: pct(funded, fundable), background: '#2E7D4F', borderRadius: 99 }} /></div>
             <div style={{ fontSize: 12, color: '#5C6B7A', marginBottom: 10 }}>{pct(funded, fundable)} of funding-eligible outputs</div>
             <Row label="Scopus / Web of Science articles" value={intl} />
-            <Row label="Active colleges" value={activeColleges} />
+            <Row label={`Active ${UNIT.lowerMany}`} value={activeColleges} />
           </Card>
           <Card>
-            <CardTitle title="Journals by Indexing" sub={ctx} />
+            <CardTitle title="Journals by Journal Type" sub={ctx} />
             {byIndex.map((i) => (
               <div key={i.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '6px 0', borderBottom: '1px solid #F7F8FA' }}>
                 <span style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}><span style={{ width: 9, height: 9, borderRadius: 2, background: i.color }} />{i.name}</span>

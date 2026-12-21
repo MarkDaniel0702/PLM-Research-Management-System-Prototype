@@ -2,22 +2,36 @@ import { useState } from 'react';
 // Read-side helpers: lookups, labels, formatting, scoping, search.
 import { TYPES, metaOf } from '../schema.js';
 import { canSee, recordCollege } from '../perm.js';
+import { agendaLabel, agendaOf } from './agenda.js';
+import { honorificText } from './text.js';
 
 export const byId = (list, id) => list.find((x) => x.id === id);
 export const nameOf = (db, coll, id, field = 'name') => byId(db[coll], id)?.[field] ?? '—';
 
+// Names always carry an honorific (Rev 3): the per-record choice if there is one, else the person's default from Maintenance.
+export const fullName = (p, title = p.honorific || '') => `${title ? `${title} ` : ''}${p.name}`;
+export const titleFor = (r, p) => (r.honorifics && r.honorifics[p.id] !== undefined ? honorificText(r.honorifics[p.id]) : p.honorific || '');
 export const authorList = (db, r) => r.authors.map((id) => byId(db[metaOf(r).people], id)).filter(Boolean);
-export const authorNames = (db, r) => authorList(db, r).map((p) => p.name).join(', ') || '—';
+export const authorLabel = (r, p) => fullName(p, titleFor(r, p));
+export const authorNames = (db, r) => authorList(db, r).map((p) => authorLabel(r, p)).join(', ') || '—';
+export const leadAuthor = (db, r) => authorList(db, r)[0];
 
 // Short label for the record's classifying unit: college code, or office name for employee research.
 export const unitLabel = (db, r) => (r.office ? nameOf(db, 'offices', r.office) : nameOf(db, 'colleges', r.college, 'abbr'));
 export const collegeAbbr = (db, r) => { const c = recordCollege(db, r); return c ? nameOf(db, 'colleges', c, 'abbr') : null; };
 export const agencyName = (db, r) => (r.funded ? nameOf(db, 'fundingAgencies', r.fundingAgency) : '—');
 export const semesterName = (db, id) => nameOf(db, 'semesters', id);
-export const indexOf = (db, id) => byId(db.indexing, id);
+export const indexOf = (db, id) => byId(db.indexing, id); // the Journal Type master (kept under its old key)
+export const journalTypeText = (db, r) => { const i = indexOf(db, r.indexing); return !i ? '' : i.id === 'others' && r.journalTypeOther ? `Others: ${r.journalTypeOther}` : i.name; };
+// "Moved from CIT — College of Industrial Technology on Dec 15, 2026" (Rev 7 history note on a moved paper)
+export const moveNoteText = (db, n) => {
+  const c = byId(db.colleges, n.from);
+  const prog = n.fromProgram && n.toProgram && n.fromProgram !== n.toProgram ? ` (program ${nameOf(db, 'courses', n.fromProgram, 'code')} → ${nameOf(db, 'courses', n.toProgram, 'code')})` : '';
+  return `Moved from ${c ? `${c.abbr} — ${c.name}` : 'a previous course'} to ${nameOf(db, 'colleges', n.to, 'abbr')} on ${fmtDate(n.at)}${prog}`;
+};
 export const userName = (db, id) => byId(db.users, id)?.name ?? 'Unknown user';
 
-// Records visible to this user (role scope + review status).
+// Records visible to this user (role scope).
 export const visibleRecords = (db, user) => db.records.filter((r) => canSee(db, user, r));
 
 // Common filters: academic year, semester, college. Empty value = no filter.
@@ -28,7 +42,7 @@ export const applyFilters = (db, rows, { year, semester, college } = {}) => rows
 export function matchesQuery(db, r, q) {
   const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return true;
-  const hay = [r.title, authorNames(db, r), unitLabel(db, r), nameOf(db, 'colleges', recordCollege(db, r) || '', 'name'), r.journal, r.event, r.venue, r.doi, r.issn, TYPES[r.type].label, r.id]
+  const hay = [r.title, authorNames(db, r), unitLabel(db, r), nameOf(db, 'colleges', recordCollege(db, r) || '', 'name'), r.journal, r.event, r.venue, r.doi, r.issn, TYPES[r.type].label, r.id, r.controlNo, r.keywords, agendaLabel(agendaOf(r).agenda)]
     .join(' ').toLowerCase();
   return terms.every((t) => hay.includes(t));
 }

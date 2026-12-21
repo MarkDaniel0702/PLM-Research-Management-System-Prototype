@@ -4,6 +4,12 @@
 export const SEMESTER_IDS = ['sem1', 'sem2', 'sem3'];
 export const OFFICE_CATEGORIES = ['Administrative', 'Academic Support', 'Maintenance', 'Security'];
 
+// Rev 6: the user-facing name of what used to be called a "College" (filters, forms, tables, reports, dashboard).
+// One place to flip it back. Data keys, ids, routes, the role name "College Research Coordinator" and the
+// Maintenance master-data names are deliberately NOT renamed. The old per-student "Course" field is now "Program".
+export const UNIT = { one: 'Course', many: 'Courses', lower: 'course', lowerMany: 'courses' };
+export const PROGRAM = 'Program';
+
 // ─── Research record types ─────────────────────────────────────────────────────
 // people:  master list that supplies authors   unit: what classifies the record (college | office)
 export const TYPES = {
@@ -57,19 +63,19 @@ export const metaOf = (rec) => {
 // field.source → lookup in another master; field.filterBy → options narrowed by another field of the form.
 export const MASTERS = {
   colleges: {
-    title: 'Colleges', singular: 'College', icon: 'layers',
+    title: UNIT.many, singular: UNIT.one, icon: 'layers',
     fields: [
       { key: 'abbr', label: 'Code', required: true, unique: true, upper: true, max: 8, placeholder: 'e.g. CET' },
-      { key: 'name', label: 'College name', required: true, unique: true, wide: true },
+      { key: 'name', label: `${UNIT.one} name`, required: true, unique: true, wide: true },
     ],
     refs: [['courses', 'college'], ['faculty', 'college'], ['students', 'college'], ['offices', 'college'], ['users', 'college'], ['records', 'college']],
   },
   courses: {
-    title: 'Courses', singular: 'Course', icon: 'graduation-cap',
+    title: `${PROGRAM}s`, singular: PROGRAM, icon: 'graduation-cap',
     fields: [
-      { key: 'code', label: 'Course code', required: true, unique: true, upper: true, max: 12, placeholder: 'e.g. BSCS' },
-      { key: 'name', label: 'Course name', required: true, wide: true },
-      { key: 'college', label: 'College', source: 'colleges', show: 'abbr', required: true },
+      { key: 'code', label: `${PROGRAM} code`, required: true, unique: true, upper: true, max: 12, placeholder: 'e.g. BSCS' },
+      { key: 'name', label: `${PROGRAM} name`, required: true, wide: true },
+      { key: 'college', label: UNIT.one, source: 'colleges', show: 'abbr', required: true },
     ],
     refs: [['students', 'course'], ['records', 'course']],
   },
@@ -77,8 +83,9 @@ export const MASTERS = {
     title: 'Faculty', singular: 'Faculty research contributor', icon: 'user',
     fields: [
       { key: 'name', label: 'Full name', required: true, unique: true, wide: true },
-      { key: 'college', label: 'College', source: 'colleges', show: 'abbr', required: true },
+      { key: 'college', label: UNIT.one, source: 'colleges', show: 'abbr', required: true },
       { key: 'rank', label: 'Rank / position', placeholder: 'e.g. Associate Professor' },
+      { key: 'honorific', label: 'Default honorific', placeholder: 'e.g. Dr.', max: 10 },
     ],
     refs: [['records', 'authors', true], ['users', 'personId']],
   },
@@ -87,8 +94,9 @@ export const MASTERS = {
     fields: [
       { key: 'studentNo', label: 'Student no.', required: true, unique: true, placeholder: '2021-00123' },
       { key: 'name', label: 'Full name', required: true, wide: true },
-      { key: 'college', label: 'College', source: 'colleges', show: 'abbr', required: true },
-      { key: 'course', label: 'Course', source: 'courses', show: 'code', required: true, filterBy: 'college' },
+      { key: 'college', label: UNIT.one, source: 'colleges', show: 'abbr', required: true },
+      { key: 'course', label: PROGRAM, source: 'courses', show: 'code', required: true, filterBy: 'college' },
+      { key: 'honorific', label: 'Default honorific', placeholder: 'e.g. Mr.', max: 10 },
     ],
     refs: [['records', 'authors', true], ['users', 'personId']],
   },
@@ -99,6 +107,7 @@ export const MASTERS = {
       { key: 'name', label: 'Full name', required: true, wide: true },
       { key: 'office', label: 'Office', source: 'offices', show: 'name', required: true },
       { key: 'position', label: 'Position', placeholder: 'e.g. Security Guard' },
+      { key: 'honorific', label: 'Default honorific', placeholder: 'e.g. Ms.', max: 10 },
     ],
     refs: [['records', 'authors', true], ['users', 'personId']],
   },
@@ -108,7 +117,7 @@ export const MASTERS = {
       { key: 'code', label: 'Office code', required: true, unique: true, upper: true, max: 10, placeholder: 'e.g. ACCT' },
       { key: 'name', label: 'Office name', required: true, unique: true, wide: true },
       { key: 'category', label: 'Office category', options: OFFICE_CATEGORIES, required: true },
-      { key: 'college', label: 'Attached college (optional)', source: 'colleges', show: 'abbr' },
+      { key: 'college', label: `Attached ${UNIT.lower} (optional)`, source: 'colleges', show: 'abbr' },
     ],
     refs: [['employees', 'office'], ['records', 'office'], ['users', 'office']],
   },
@@ -127,10 +136,10 @@ export const MASTERS = {
     ],
     refs: [['records', 'year']],
   },
-  indexing: {
-    title: 'Indexing Categories', singular: 'Indexing category', icon: 'book-open',
+  indexing: { // Rev 1: this master IS the Journal Type list (Scopus, Web of Science, CHED Accredited Journals, Pantas, Others)
+    title: 'Journal Types', singular: 'Journal type', icon: 'book-open',
     fields: [
-      { key: 'name', label: 'Index name', required: true, unique: true },
+      { key: 'name', label: 'Journal type', required: true, unique: true },
       { key: 'color', label: 'Badge color', color: true },
     ],
     refs: [['records', 'indexing']],
@@ -153,12 +162,9 @@ export const ROLES = {
   auditor: { label: 'Viewer / Auditor', short: 'Auditor' },
 };
 
-// Submission lifecycle: Pending -> Under Review -> Approved | Rejected (a rejected record can be edited and resubmitted as Pending)
+// Rev 6: the approval workflow is gone. Submitting a paper uploads (and accredits) it at once, so there is one status.
 export const STATUS = {
-  pending: { label: 'Pending', variant: 'warning', hint: 'Submitted and waiting for a reviewer.' },
-  review: { label: 'Under Review', variant: 'default', hint: 'A reviewer is checking this submission.' },
-  approved: { label: 'Approved', variant: 'success', hint: 'Verified and counted as an official record.' },
-  rejected: { label: 'Rejected', variant: 'error', hint: 'Needs changes: edit and resubmit.' },
+  uploaded: { label: 'Uploaded', variant: 'success', hint: 'Uploaded and accredited. An Acknowledgement Letter was emailed to the researcher.' },
 };
 
 // Where reviewers leave suggestions/comments on the hosted prototype (GitHub Issues; needs a free GitHub account).

@@ -2,6 +2,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Chart from 'chart.js/auto';
+import { cleanKeyword, uniqueKeywords } from '../lib/text.js';
 
 // ─── Icons (one consistent 24px line set) ──────────────────────────────────────
 const P = {
@@ -92,13 +93,14 @@ export const IconBtn = ({ icon, label, onClick, color = '#5C6B7A', to, disabled 
 const inputStyle = { width: '100%', fontFamily: 'inherit', fontSize: 14, color: '#1F2933', background: '#fff', border: '1.5px solid #D9DEE4', borderRadius: 6, padding: '8px 12px', boxSizing: 'border-box' };
 const ring = (error) => ({ borderColor: error ? '#9B1B1B' : undefined });
 
-export const FormField = ({ label, required, error, hint, children, style }) => {
+export const FormField = ({ label, required, error, hint, note, children, style }) => {
   const id = useId();
   const child = React.isValidElement(children) ? React.cloneElement(children, { id, 'aria-invalid': !!error || undefined, 'aria-describedby': error ? `${id}-e` : undefined }) : children;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0, ...style }}>
       {label && <label htmlFor={id} style={{ fontSize: 13, fontWeight: 500, color: '#1F2933' }}>{label}{required && <span style={{ color: '#9B1B1B', marginLeft: 2 }} aria-hidden="true">*</span>}</label>}
       {child}
+      {note}
       {hint && !error && <span style={{ fontSize: 12, color: '#5C6B7A' }}>{hint}</span>}
       {error && <span id={`${id}-e`} role="alert" style={{ fontSize: 12, color: '#9B1B1B', display: 'flex', alignItems: 'center', gap: 4 }}><Icon name="alert" size={12} color="#9B1B1B" />{error}</span>}
     </div>
@@ -188,6 +190,68 @@ export const MultiSelect = ({ value = [], onChange, options, placeholder, error,
               </label>
             ))}
           </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+// Tag input: each tag is a removable chip; typing lists matching saved tags (`suggestions`, already most-used first).
+// Enter or comma adds the typed text; half-typed text is added when the field loses focus, so it is never silently lost.
+export const TagInput = ({ value = [], onChange, suggestions, max, maxLength, placeholder, id, ...rest }) => {
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const [hi, setHi] = useState(-1); // highlighted suggestion (arrow keys)
+  const full = value.length >= max;
+  const term = cleanKeyword(q).toLowerCase();
+  const have = new Set(value.map((v) => v.toLowerCase()));
+  const matches = term && !full ? suggestions.filter((s) => s.name.toLowerCase().includes(term) && !have.has(s.name.toLowerCase())).slice(0, 8) : [];
+  const shown = open && matches.length > 0;
+  const add = (names) => {
+    const saved = (n) => suggestions.find((s) => s.name.toLowerCase() === cleanKeyword(n).toLowerCase())?.name; // keep the saved spelling
+    const next = uniqueKeywords([...value, ...names.map((n) => saved(n) || cleanKeyword(n).slice(0, maxLength))]);
+    if (next.length !== value.length) onChange(next.slice(0, max));
+    setQ(''); setHi(-1);
+  };
+  const keyDown = (e) => {
+    if (e.nativeEvent.isComposing) return;
+    if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); add([shown && matches[hi] ? matches[hi].name : q]); } // never submits the form
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { if (shown) { e.preventDefault(); setHi((i) => (e.key === 'ArrowDown' ? (i + 1) % matches.length : (i <= 0 ? matches.length : i) - 1)); } }
+    else if (e.key === 'Escape') { if (shown) { e.stopPropagation(); setOpen(false); } } // do not also close the drawer
+    else if (e.key === 'Backspace' && !q && value.length) onChange(value.slice(0, -1));
+  };
+  const typed = (v) => {
+    setOpen(true); setHi(-1);
+    if (v.includes(',')) add(v.split(',')); // some phone keyboards send no keydown for the comma
+    else setQ(v.slice(0, maxLength));
+  };
+  return (
+    <div>
+      <div style={{ position: 'relative' }}>
+        <input id={id} className="field" value={q} readOnly={full} autoComplete="off" role="combobox" aria-autocomplete="list" aria-expanded={shown} aria-controls={`${id}-list`}
+          aria-activedescendant={shown && hi >= 0 ? `${id}-o${hi}` : undefined} placeholder={full ? `Maximum of ${max} keywords reached` : placeholder}
+          onChange={(e) => typed(e.target.value)} onKeyDown={keyDown} onFocus={() => setOpen(true)} onBlur={() => { setOpen(false); if (term) add([q]); }}
+          onPaste={(e) => { const text = e.clipboardData.getData('text'); if (/[,\n]/.test(text)) { e.preventDefault(); add((q + text).split(/[,\n]/)); } }}
+          style={{ ...inputStyle, ...ring(rest['aria-invalid']), background: full ? '#F7F8FA' : '#fff' }} {...rest} />
+        {shown && (
+          <div id={`${id}-list`} role="listbox" style={{ position: 'absolute', top: 'calc(100% + 4px)', left: 0, right: 0, background: '#fff', border: '1.5px solid #D9DEE4', borderRadius: 6, boxShadow: '0 4px 16px rgba(0,0,0,0.10)', zIndex: 200, maxHeight: 220, overflowY: 'auto' }}>
+            {matches.map((s, i) => (
+              <div key={s.name} id={`${id}-o${i}`} role="option" aria-selected={i === hi} onMouseEnter={() => setHi(i)} onMouseDown={(e) => { e.preventDefault(); add([s.name]); }}
+                style={{ display: 'flex', justifyContent: 'space-between', gap: 10, padding: '8px 12px', cursor: 'pointer', fontSize: 14, background: i === hi ? '#E9EDF7' : '#fff' }}>
+                <span>{s.name}</span><span style={{ fontSize: 12, color: '#5C6B7A', whiteSpace: 'nowrap' }}>{s.uses} use{s.uses === 1 ? '' : 's'}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+      {value.length > 0 && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 6 }}>
+          {value.map((v) => (
+            <span key={v} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, background: '#E9EDF7', color: '#1F3A93', borderRadius: 4, padding: '2px 4px 2px 8px', fontSize: 12.5, fontWeight: 500 }}>
+              {v}
+              <button type="button" aria-label={`Remove ${v}`} onMouseDown={(e) => e.preventDefault()} onClick={() => onChange(value.filter((x) => x !== v))} style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex', padding: 2, color: '#1F3A93' }}><Icon name="x" size={12} /></button>
+            </span>
+          ))}
         </div>
       )}
     </div>

@@ -1,6 +1,7 @@
 // One definition of every exportable/selectable record column (list export, custom report builder).
-import { KINDS, TYPES, STATUS, metaOf } from '../schema.js';
-import { agencyName, authorNames, fmtDate, indexOf, nameOf, semesterName, unitLabel, userName } from './data.js';
+import { KINDS, PROGRAM, TYPES, STATUS, UNIT, metaOf } from '../schema.js';
+import { agencyName, authorNames, fmtDate, journalTypeText, nameOf, semesterName, unitLabel, userName } from './data.js';
+import { agendaLabel, agendaOf } from './agenda.js';
 
 export const COLUMNS = {
   id: { label: 'ID', get: (db, r) => r.id },
@@ -9,8 +10,8 @@ export const COLUMNS = {
   authors: { label: 'Authors', get: (db, r) => authorNames(db, r) },
   authorKind: { label: 'Author Type', get: (db, r) => KINDS[metaOf(r).people].kindLabel },
   numAuthors: { label: '# Authors', get: (db, r) => r.authors.length },
-  unit: { label: 'College / Office', get: (db, r) => unitLabel(db, r) },
-  course: { label: 'Course', get: (db, r) => (r.course ? nameOf(db, 'courses', r.course, 'code') : '') },
+  unit: { label: `${UNIT.one} / Office`, get: (db, r) => unitLabel(db, r) },
+  course: { label: PROGRAM, get: (db, r) => (r.course ? nameOf(db, 'courses', r.course, 'code') : '') },
   year: { label: 'Academic Year', get: (db, r) => r.year },
   semester: { label: 'Semester', get: (db, r) => semesterName(db, r.semester) },
   funded: { label: 'Funding', get: (db, r) => (TYPES[r.type].funding ? (r.funded ? 'Funded' : 'Unfunded') : '') },
@@ -23,7 +24,13 @@ export const COLUMNS = {
   volume: { label: 'Volume', get: (db, r) => r.volume },
   yearPublished: { label: 'Year Published', get: (db, r) => r.yearPublished || '' },
   doi: { label: 'DOI', get: (db, r) => r.doi },
-  indexing: { label: 'Indexing', get: (db, r) => indexOf(db, r.indexing)?.name || '' },
+  indexing: { label: 'Journal Type', get: (db, r) => journalTypeText(db, r) },
+  email: { label: 'Email Address', get: (db, r) => r.email },
+  keywords: { label: 'Keywords', get: (db, r) => r.keywords },
+  abstract: { label: 'Abstract', get: (db, r) => r.abstract },
+  agenda: { label: 'Research Agenda', get: (db, r) => agendaLabel(agendaOf(r).agenda) },
+  sustainability: { label: 'Sustainability Agenda', get: (db, r) => (agendaOf(r).sustainable ? 'Yes' : 'No') },
+  controlNo: { label: 'Control No.', get: (db, r) => r.controlNo },
   status: { label: 'Status', get: (db, r) => STATUS[r.status].label },
   createdBy: { label: 'Created By', get: (db, r) => userName(db, r.createdBy) },
   createdAt: { label: 'Created On', get: (db, r) => fmtDate(r.createdAt) },
@@ -31,13 +38,14 @@ export const COLUMNS = {
 
 // Columns that make sense for each record type (order = display order)
 const common = ['id', 'title', 'authors', 'numAuthors', 'unit', 'year', 'semester'];
+const tags = ['agenda', 'sustainability', 'controlNo', 'email'];
 export const TYPE_COLUMNS = {
-  'faculty-research': [...common, 'funded', 'fundingAgency', 'status', 'createdBy', 'createdAt'],
-  'employee-research': [...common, 'funded', 'fundingAgency', 'status', 'createdBy', 'createdAt'],
-  'presented-papers': [...common.slice(0, 3), 'authorKind', ...common.slice(3), 'event', 'venue', 'eventDate', 'funded', 'fundingAgency', 'status', 'createdBy', 'createdAt'],
-  'published-journals': [...common.slice(0, 3), 'authorKind', ...common.slice(3), 'journal', 'issn', 'volume', 'yearPublished', 'doi', 'indexing', 'status', 'createdBy', 'createdAt'],
-  'student-research': [...common, 'course', 'status', 'createdBy', 'createdAt'],
-  all: ['id', 'type', 'title', 'authors', 'authorKind', 'unit', 'year', 'semester', 'status', 'createdBy', 'createdAt'],
+  'faculty-research': [...common, 'funded', 'fundingAgency', ...tags, 'status', 'createdBy', 'createdAt'],
+  'employee-research': [...common, 'funded', 'fundingAgency', ...tags, 'status', 'createdBy', 'createdAt'],
+  'presented-papers': [...common.slice(0, 3), 'authorKind', ...common.slice(3), 'event', 'venue', 'eventDate', 'funded', 'fundingAgency', ...tags, 'status', 'createdBy', 'createdAt'],
+  'published-journals': [...common.slice(0, 3), 'authorKind', ...common.slice(3), 'journal', 'issn', 'volume', 'yearPublished', 'doi', 'indexing', ...tags, 'status', 'createdBy', 'createdAt'],
+  'student-research': [...common, 'course', ...tags, 'status', 'createdBy', 'createdAt'],
+  all: ['id', 'type', 'title', 'authors', 'authorKind', 'unit', 'year', 'semester', ...tags, 'status', 'createdBy', 'createdAt'],
 };
 
 // Build export-ready head + rows for a set of records

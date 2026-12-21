@@ -3,19 +3,20 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { Badge, Btn, ConfirmModal, Drawer, EmptyState, FilterSelect, Icon, IconBtn, IndexBadge, PageHeader, Pager, SearchInput, useToast, Card } from '../components/ui.jsx';
 import ExportMenu from '../components/ExportMenu.jsx';
-import ReviewActions from '../components/Review.jsx';
+import { AgendaBadge, SustainBadge } from '../components/Agenda.jsx';
 import DriveBadge from '../components/DriveBadge.jsx';
 import { FormFooter, RecordFields, useRecordForm } from '../components/RecordForm.jsx';
 import { deleteRecord, getUser, useStore } from '../store.js';
-import { AUTHOR_TYPE_FILTER, KINDS, STATUS, TYPES, metaOf } from '../schema.js';
+import { AUTHOR_TYPE_FILTER, KINDS, PROGRAM, STATUS, TYPES, UNIT, metaOf } from '../schema.js';
 import { canCreateType, canDelete, canEdit, canReports, canSeeDrive, isContributor } from '../perm.js';
-import { authorNames, byId, collegeAbbr, editPath, indexOf, matchesQuery, nameOf, newPath, semesterName, unitLabel, useSessionState, visibleRecords } from '../lib/data.js';
+import { authorNames, byId, editPath, indexOf, journalTypeText, matchesQuery, nameOf, newPath, semesterName, unitLabel, useSessionState, visibleRecords } from '../lib/data.js';
+import { AGENDA_OPTIONS, agendaLabel, agendaOf } from '../lib/agenda.js';
 import { tableFor } from '../lib/columns.js';
 import NotFound from './NotFound.jsx';
 
 const SORTS = {
   title: (db, r) => r.title.toLowerCase(), authors: (db, r) => authorNames(db, r).toLowerCase(), unit: (db, r) => unitLabel(db, r), year: (db, r) => `${r.year}${r.semester}`,
-  createdAt: (db, r) => r.createdAt, status: (db, r) => r.status, indexing: (db, r) => indexOf(db, r.indexing)?.name || '', funded: (db, r) => (r.funded ? 1 : 0), n: (db, r) => r.authors.length,
+  createdAt: (db, r) => r.createdAt, status: (db, r) => r.createdAt, indexing: (db, r) => indexOf(db, r.indexing)?.name || '', agenda: (db, r) => agendaLabel(agendaOf(r).agenda), sustain: (db, r) => (agendaOf(r).sustainable ? 1 : 0), funded: (db, r) => (r.funded ? 1 : 0), n: (db, r) => r.authors.length,
 };
 
 export default function RecordsRoute() {
@@ -33,7 +34,7 @@ function RecordList({ type }) {
   const [params, setParams] = useSearchParams();
   const [shared, setShared] = useSessionState('plm-list-filters', { year: '', semester: '' });
   const [q, setQ] = useState('');
-  const [f, setF] = useState({ unit: '', kind: '', indexing: '', funding: '', status: '' });
+  const [f, setF] = useState({ unit: '', kind: '', indexing: '', funding: '', agenda: '', sustain: '' });
   const [sort, setSort] = useState({ key: 'createdAt', dir: 'desc' });
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(10);
@@ -46,15 +47,15 @@ function RecordList({ type }) {
   const rows = useMemo(() => {
     let r = all.filter((x) => (!shared.year || x.year === shared.year) && (!shared.semester || x.semester === shared.semester)
       && (!f.unit || (isOffice ? x.office === f.unit : x.college === f.unit)) && (!f.indexing || x.indexing === f.indexing)
-      && (!f.funding || (f.funding === 'yes') === !!x.funded) && (!f.status || x.status === f.status)
+      && (!f.funding || (f.funding === 'yes') === !!x.funded) && (!f.agenda || agendaOf(x).agenda === f.agenda) && (!f.sustain || (f.sustain === 'yes') === agendaOf(x).sustainable)
       && (!f.kind || metaOf(x).people === f.kind) && (!q || matchesQuery(db, x, q)));
     const g = SORTS[sort.key];
     r = [...r].sort((a, b) => { const av = g(db, a); const bv = g(db, b); return (av < bv ? -1 : av > bv ? 1 : 0) * (sort.dir === 'asc' ? 1 : -1); });
     return r;
   }, [all, shared, f, q, sort, db, user, isOffice]);
   const paged = rows.slice((page - 1) * size, page * size);
-  const hasFilters = q || shared.year || shared.semester || f.unit || f.indexing || f.funding || f.status || f.kind;
-  const clear = () => { setQ(''); setShared({ year: '', semester: '' }); setF({ unit: '', kind: '', indexing: '', funding: '', status: '' }); setPage(1); };
+  const hasFilters = q || shared.year || shared.semester || f.unit || f.indexing || f.funding || f.agenda || f.sustain || f.kind;
+  const clear = () => { setQ(''); setShared({ year: '', semester: '' }); setF({ unit: '', kind: '', indexing: '', funding: '', agenda: '', sustain: '' }); setPage(1); };
   const upd = (patch) => { setF((p) => ({ ...p, ...patch })); setPage(1); };
   const toggleSort = (key) => setSort((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'createdAt' ? 'desc' : 'asc' }));
 
@@ -88,7 +89,7 @@ function RecordList({ type }) {
 
   const exportSpec = () => {
     const tb = tableFor(db, type, rows);
-    const filters = [shared.year && `AY ${shared.year}`, shared.semester && semesterName(db, shared.semester), f.unit && (isOffice ? nameOf(db, 'offices', f.unit) : nameOf(db, 'colleges', f.unit, 'abbr')), q && `Search: “${q}”`].filter(Boolean);
+    const filters = [shared.year && `AY ${shared.year}`, shared.semester && semesterName(db, shared.semester), f.unit && (isOffice ? nameOf(db, 'offices', f.unit) : nameOf(db, 'colleges', f.unit, 'abbr')), f.indexing && nameOf(db, 'indexing', f.indexing), f.agenda && agendaLabel(f.agenda), f.sustain && `Sustainability: ${f.sustain}`, q && `Search: “${q}”`].filter(Boolean);
     return { title: t.label, filters, ...tb };
   };
 
@@ -101,13 +102,14 @@ function RecordList({ type }) {
         <SearchInput value={q} onChange={(v) => { setQ(v); setPage(1); }} placeholder="Search title, author, keyword…" style={{ flex: '1 1 200px', minWidth: 180 }} aria-label="Search records" />
         {user.role !== 'coordinator' && !isContributor(user) && (isOffice
           ? <FilterSelect value={f.unit} onChange={(v) => upd({ unit: v })} placeholder="All offices" options={db.offices.map((o) => ({ value: o.id, label: o.name }))} />
-          : <FilterSelect value={f.unit} onChange={(v) => upd({ unit: v })} placeholder="All colleges" options={db.colleges.map((c) => ({ value: c.id, label: `${c.abbr} — ${c.name}` }))} />)}
+          : <FilterSelect value={f.unit} onChange={(v) => upd({ unit: v })} placeholder={`All ${UNIT.lowerMany}`} options={db.colleges.map((c) => ({ value: c.id, label: `${c.abbr} — ${c.name}` }))} />)}
         {t.kinds && !isContributor(user) && <FilterSelect value={f.kind} onChange={(v) => upd({ kind: v })} placeholder="All author types" options={AUTHOR_TYPE_FILTER.filter((o) => user.role !== 'coordinator' || o.value !== 'employees')} />}
         <FilterSelect value={shared.semester} onChange={(v) => { setShared({ semester: v }); setPage(1); }} placeholder="All semesters" options={db.semesters.map((s) => ({ value: s.id, label: s.name }))} />
         <FilterSelect value={shared.year} onChange={(v) => { setShared({ year: v }); setPage(1); }} placeholder="All years" options={db.academicYears.map((y) => y.label)} />
-        {t.journal && <FilterSelect value={f.indexing} onChange={(v) => upd({ indexing: v })} placeholder="All indexing" options={db.indexing.map((i) => ({ value: i.id, label: i.name }))} />}
+        {t.journal && <FilterSelect value={f.indexing} onChange={(v) => upd({ indexing: v })} placeholder="All journal types" options={db.indexing.map((i) => ({ value: i.id, label: i.name }))} />}
         {t.funding && <FilterSelect value={f.funding} onChange={(v) => upd({ funding: v })} placeholder="Any funding" options={[{ value: 'yes', label: 'Funded' }, { value: 'no', label: 'Unfunded' }]} />}
-        {user.role !== 'auditor' && <FilterSelect value={f.status} onChange={(v) => upd({ status: v })} placeholder="All statuses" options={Object.entries(STATUS).map(([k, s]) => ({ value: k, label: s.label }))} />}
+        <FilterSelect value={f.agenda} onChange={(v) => upd({ agenda: v })} placeholder="All research agendas" options={AGENDA_OPTIONS.map((a) => ({ value: a.id, label: a.label }))} />
+        <FilterSelect value={f.sustain} onChange={(v) => upd({ sustain: v })} placeholder="Sustainability: any" options={[{ value: 'yes', label: 'Sustainability: Yes' }, { value: 'no', label: 'Sustainability: No' }]} />
         {hasFilters && <button type="button" onClick={clear} style={{ fontSize: 13, color: '#9B1B1B', background: 'none', border: 'none', cursor: 'pointer', padding: '7px 8px', display: 'flex', alignItems: 'center', gap: 4 }}><Icon name="x" size={12} color="#9B1B1B" /> Clear filters</button>}
         <span style={{ marginLeft: 'auto', fontSize: 13, color: '#5C6B7A' }}>{rows.length} result{rows.length === 1 ? '' : 's'}</span>
       </div>
@@ -126,12 +128,14 @@ function RecordList({ type }) {
                   <tr>
                     <Th k="title" label="Title" />
                     <Th k="authors" label={t.kinds ? 'Authors' : t.people === 'students' ? 'Students' : t.people === 'employees' ? 'Employees' : 'Authors'} />
-                    <Th k="unit" label={isOffice ? 'Office' : 'College'} />
-                    {t.journal && <><Th k="indexing" label="Indexing" /><th>DOI</th></>}
+                    <Th k="unit" label={isOffice ? 'Office' : UNIT.one} />
+                    {t.journal && <><Th k="indexing" label="Journal Type" /><th>DOI</th></>}
+                    <Th k="agenda" label="Research Agenda" />
+                    <Th k="sustain" label="Sustainability" />
                     {t.funding && <Th k="funded" label="Funding" />}
-                    {t.course && <><th>Course</th><Th k="n" label="# Students" cls="num" /></>}
+                    {t.course && <><th>{PROGRAM}</th><Th k="n" label="# Students" cls="num" /></>}
                     <Th k="year" label="Year / Semester" />
-                    <Th k="status" label="Status" />
+                    <Th k="status" label="Status / Control No." />
                     {user.role !== 'auditor' && <th>Drive</th>}
                     <th style={{ textAlign: 'right' }}>Actions</th>
                   </tr>
@@ -144,17 +148,17 @@ function RecordList({ type }) {
                         {t.journal && <div style={{ fontSize: 12, color: '#5C6B7A', marginTop: 2 }} className="clip">{r.journal}</div>}
                         {t.event && <div style={{ fontSize: 12, color: '#5C6B7A', marginTop: 2 }} className="clip">{r.event}</div>}
                       </td>
-                      <td style={{ color: '#5C6B7A', fontSize: 13 }}><span className="clip" style={{ display: 'block', maxWidth: 200 }} title={authorNames(db, r)}>{authorNames(db, r)}</span>{t.kinds && !isContributor(user) && <Badge variant="muted" style={{ marginTop: 3 }}>{KINDS[metaOf(r).people].kindLabel}</Badge>}</td>
+                      <td style={{ color: '#5C6B7A', fontSize: 13 }}><span className="clip" style={{ display: 'block', maxWidth: 220 }} title={authorNames(db, r)}>{authorNames(db, r)}</span>{t.kinds && !isContributor(user) && <Badge variant="muted" style={{ marginTop: 3 }}>{KINDS[metaOf(r).people].kindLabel}</Badge>}</td>
                       <td><Badge>{unitLabel(db, r)}</Badge></td>
-                      {t.journal && <><td><IndexBadge idx={indexOf(db, r.indexing)} /></td><td>{r.doi ? <a href={`https://doi.org/${r.doi}`} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13 }}>{r.doi}</a> : '—'}</td></>}
+                      {t.journal && <><td><IndexBadge idx={indexOf(db, r.indexing)} />{r.indexing === 'others' && r.journalTypeOther && <div className="clip" style={{ fontSize: 12, color: '#5C6B7A', marginTop: 3, maxWidth: 160 }} title={journalTypeText(db, r)}>{r.journalTypeOther}</div>}</td><td>{r.doi ? <a href={`https://doi.org/${r.doi}`} target="_blank" rel="noopener noreferrer" style={{ fontSize: 13 }}>{r.doi}</a> : '—'}</td></>}
+                      {<><td style={{ maxWidth: 190 }}><AgendaBadge r={r} />{agendaOf(r).manual && <div style={{ fontSize: 11.5, color: '#5C6B7A', marginTop: 3 }}>corrected by admin</div>}</td><td><SustainBadge r={r} /></td></>}
                       {t.funding && <td><Badge variant={r.funded ? 'funded' : 'unfunded'}>{r.funded ? 'Funded' : 'Unfunded'}</Badge></td>}
                       {t.course && <><td style={{ fontSize: 13, color: '#5C6B7A' }}>{nameOf(db, 'courses', r.course, 'code')}</td><td className="num" style={{ color: '#5C6B7A' }}>{r.authors.length}</td></>}
                       <td style={{ fontSize: 13, color: '#5C6B7A', whiteSpace: 'nowrap' }}>{r.year}<br /><span style={{ fontSize: 12 }}>{semesterName(db, r.semester)}</span></td>
-                      <td><Badge variant={STATUS[r.status].variant}>{STATUS[r.status].label}</Badge>{r.status === 'rejected' && r.returnReason && <div className="clip" style={{ fontSize: 12, color: '#9B1B1B', marginTop: 3, maxWidth: 200 }} title={r.returnReason}>{r.returnReason}</div>}</td>
+                      <td><Badge variant={STATUS[r.status].variant}>{STATUS[r.status].label}</Badge><div style={{ fontSize: 11.5, color: '#5C6B7A', marginTop: 3, whiteSpace: 'nowrap' }}>{r.controlNo}</div></td>
                       {user.role !== 'auditor' && <td><DriveBadge db={db} user={user} r={r} /></td>}
                       <td>
                         <div style={{ display: 'flex', gap: 2, justifyContent: 'flex-end' }}>
-                          <ReviewActions rec={r} compact />
                           <IconBtn icon="eye" label={`View ${r.id}`} to={`/records/${type}/${r.id}`} />
                           {canEdit(db, user, r) && <IconBtn icon="edit" label={`Edit ${r.id}`} color="#1F3A93" to={editPath(r)} />}
                           {canDelete(db, user, r) && <IconBtn icon="trash" label={`Delete ${r.id}`} color="#9B1B1B" onClick={() => setDel(r)} />}
@@ -221,7 +225,7 @@ export function RecordFormPage() {
 function PageForm({ type, record, onCancel, onSaved }) {
   const t = TYPES[type];
   const ctl = useRecordForm(type, record, onSaved);
-  const sections = ['1 · Article', '2 · Journal', '3 · Indexing', '4 · Context', '5 · Document'];
+  const sections = ['1 · Article', '2 · Journal', '3 · Journal Type', '4 · Context', '5 · Document'];
   return (
     <div className="page" style={{ maxWidth: 1100 }}>
       <PageHeader title={record ? `Edit ${t.singular}` : `Add ${t.singular}`} subtitle={record ? record.id : 'Fill in the sections below. Fields marked * are required.'} back={{ to: record ? `/records/${type}/${record.id}` : `/records/${type}`, label: record ? 'Back to record' : `Back to ${t.label}` }} />

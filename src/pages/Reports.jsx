@@ -5,9 +5,10 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { Btn, Card, CardTitle, ChartCanvas, EmptyState, FilterSelect, FormField, Icon, PageHeader, Select } from '../components/ui.jsx';
 import ExportMenu from '../components/ExportMenu.jsx';
 import { getUser, useStore } from '../store.js';
-import { TYPES, STATUS } from '../schema.js';
-import { officialOnly, recordCollege, visibleTypes } from '../perm.js';
-import { applyFilters, authorNames, byId, nameOf, pct, semesterName, unitLabel, useSessionState, visibleRecords } from '../lib/data.js';
+import { PROGRAM, TYPES, UNIT } from '../schema.js';
+import { recordCollege, visibleTypes } from '../perm.js';
+import { applyFilters, authorNames, fullName, journalTypeText, nameOf, pct, semesterName, unitLabel, useSessionState, visibleRecords } from '../lib/data.js';
+import { AGENDA_OPTIONS, agendaLabel, agendaOf } from '../lib/agenda.js';
 import { COLUMNS, TYPE_COLUMNS, tableFor } from '../lib/columns.js';
 import NotFound from './NotFound.jsx';
 
@@ -19,22 +20,22 @@ const collegeKey = (db, r) => recordCollege(db, r) || 'offices';
 
 // Each report: build({ db, rows (filtered), base (visible, unfiltered by year), f, user }) → { head, rows, subs?, totals?, chart?, note? }
 const REPORTS = [
-  { id: 'per-college', code: 'R-05 · R-08', label: 'Research per College', desc: 'Outputs per college by type, with institution total.',
+  { id: 'per-college', code: 'R-05 · R-08', label: `Research per ${UNIT.one}`, desc: `Outputs per ${UNIT.lower} by type, with institution total.`,
     build({ db, rows, types }) {
       const keys = [...db.colleges.map((c) => c.id), 'offices'];
       const lines = keys.map((k) => { const rs = rows.filter((r) => collegeKey(db, r) === k); return { k, rs }; }).filter((x) => x.rs.length)
         .map((x) => ({ label: x.k === 'offices' ? 'Offices (non-teaching)' : nameOf(db, 'colleges', x.k, 'abbr'), full: x.k === 'offices' ? '' : nameOf(db, 'colleges', x.k), rs: x.rs }))
         .sort((a, b) => b.rs.length - a.rs.length);
       return {
-        head: ['College', ...types.map((t) => t.label), 'Total'],
+        head: [UNIT.one, ...types.map((t) => t.label), 'Total'],
         rows: lines.map((l) => [l.full ? `${l.label} — ${l.full}` : l.label, ...types.map((t) => byType(l.rs, t.id)), l.rs.length]),
         totals: ['TOTAL', ...types.map((t) => byType(rows, t.id)), rows.length],
-        chart: lines.length ? { type: 'bar', summary: `Stacked bar of outputs per college: ${lines.map((l) => `${l.label} ${l.rs.length}`).join(', ')}`,
+        chart: lines.length ? { type: 'bar', summary: `Stacked bar of outputs per ${UNIT.lower}: ${lines.map((l) => `${l.label} ${l.rs.length}`).join(', ')}`,
           data: { labels: lines.map((l) => l.label), datasets: types.map((t) => ({ label: t.label, data: lines.map((l) => byType(l.rs, t.id)), backgroundColor: t.color, borderRadius: 3 })) },
           options: { plugins: { legend: { display: true, position: 'bottom' } }, scales: { x: { stacked: true }, y: { stacked: true } } } } : null,
       };
     } },
-  { id: 'college-detail', code: 'R-02 · R-04', label: 'College Research Listing', desc: 'Every output grouped by college, then type.',
+  { id: 'college-detail', code: 'R-02 · R-04', label: `${UNIT.one} Research Listing`, desc: `Every output grouped by ${UNIT.lower}, then type.`,
     build({ db, rows, types }) {
       const out = []; const subs = new Set();
       const keys = [...db.colleges.map((c) => c.id), 'offices'];
@@ -47,7 +48,7 @@ const REPORTS = [
       });
       return { head: ['Unit', 'Type', 'Title', 'Authors', 'Academic Year', 'Semester'], rows: out, subs, totals: ['TOTAL', '', `${rows.length} outputs`, '', '', ''] };
     } },
-  { id: 'per-faculty', code: 'R-01 · R-06', label: 'Research per Faculty', desc: 'Faculty outputs by member, with college subtotals.',
+  { id: 'per-faculty', code: 'R-01 · R-06', label: 'Research per Faculty', desc: `Faculty outputs by member, with ${UNIT.lower} subtotals.`,
     build({ db, rows, types }) {
       const out = []; const subs = new Set();
       let tot = [0, 0, 0, 0];
@@ -57,16 +58,16 @@ const REPORTS = [
           return { p, n: FAC_TYPES.map((t) => byType(mine, t)), total: mine.length };
         }).filter((l) => l.total).sort((a, b) => b.total - a.total);
         if (!lines.length) return;
-        lines.forEach((l) => out.push([l.p.name, c.abbr, ...l.n, l.total]));
+        lines.forEach((l) => out.push([fullName(l.p), c.abbr, ...l.n, l.total]));
         const sub = [0, 1, 2, 3].map((i) => lines.reduce((s, l) => s + (i < 3 ? l.n[i] : l.total), 0));
         subs.add(out.length);
         out.push([`${c.abbr} subtotal`, '', ...sub]);
         tot = tot.map((v, i) => v + sub[i]);
       });
-      return { head: ['Faculty Research Contributor', 'College', 'Faculty Research', 'Presented Papers', 'Published Journals', 'Total'], rows: out, subs, totals: ['TOTAL', '', ...tot],
+      return { head: ['Faculty Research Contributor', UNIT.one, 'Faculty Research', 'Presented Papers', 'Published Journals', 'Total'], rows: out, subs, totals: ['TOTAL', '', ...tot],
         note: 'A multi-author output counts once for each author.' };
     } },
-  { id: 'per-student', code: 'R-03 · R-07', label: 'Research per Student', desc: 'Student outputs by student, college and course.',
+  { id: 'per-student', code: 'R-03 · R-07', label: 'Research per Student', desc: `Student outputs by student, ${UNIT.lower} and ${PROGRAM.toLowerCase()}.`,
     build({ db, rows, types }) {
       const out = []; const subs = new Set(); let tot = [0, 0, 0, 0];
       db.colleges.forEach((c) => {
@@ -75,11 +76,11 @@ const REPORTS = [
           return { st, n: ['student-research', 'presented-papers', 'published-journals'].map((t) => byType(mine, t)), total: mine.length };
         }).filter((l) => l.total).sort((x, y) => y.total - x.total);
         if (!lines.length) return;
-        lines.forEach((l) => out.push([l.st.name, l.st.studentNo, c.abbr, nameOf(db, 'courses', l.st.course, 'code'), ...l.n, l.total]));
+        lines.forEach((l) => out.push([fullName(l.st), l.st.studentNo, c.abbr, nameOf(db, 'courses', l.st.course, 'code'), ...l.n, l.total]));
         const sub = [0, 1, 2, 3].map((i) => lines.reduce((sum, l) => sum + (i < 3 ? l.n[i] : l.total), 0));
         subs.add(out.length); out.push([`${c.abbr} subtotal`, '', '', '', ...sub]); tot = tot.map((v, i) => v + sub[i]);
       });
-      return { head: ['Student', 'Student no.', 'College', 'Course', 'Student Research', 'Presented Papers', 'Published Journals', 'Total'], rows: out, subs, totals: ['TOTAL', '', '', '', ...tot],
+      return { head: ['Student', 'Student no.', UNIT.one, PROGRAM, 'Student Research', 'Presented Papers', 'Published Journals', 'Total'], rows: out, subs, totals: ['TOTAL', '', '', '', ...tot],
         note: 'A multi-author output counts once for each author.' };
     } },
   { id: 'per-office', code: 'Employee', label: 'Research per Office', desc: 'Employee outputs by office and office category.',
@@ -101,21 +102,21 @@ const REPORTS = [
         return { e, n: ['employee-research', 'presented-papers', 'published-journals'].map((t) => byType(mine, t)), total: mine.length };
       }).filter((l) => l.total).sort((x, y) => y.total - x.total);
       return { head: ['Employee', 'Employee ID', 'Office', 'Employee Research', 'Presented Papers', 'Published Journals', 'Total'],
-        rows: lines.map((l) => [l.e.name, l.e.employeeNo, nameOf(db, 'offices', l.e.office), ...l.n, l.total]),
+        rows: lines.map((l) => [fullName(l.e), l.e.employeeNo, nameOf(db, 'offices', l.e.office), ...l.n, l.total]),
         totals: ['TOTAL', '', '', ...[0, 1, 2].map((i) => lines.reduce((sum, l) => sum + l.n[i], 0)), lines.reduce((sum, l) => sum + l.total, 0)] };
     } },
-  { id: 'by-index', code: 'R-09', label: 'By Indexing Category', desc: 'Published journals grouped by index, with share of total.',
+  { id: 'by-index', code: 'R-09', label: 'By Journal Type', desc: 'Published journals grouped by journal type, with share of total.',
     build({ db, rows, types }) {
       const js = rows.filter((r) => r.type === 'published-journals');
       const out = []; const subs = new Set();
       const shown = db.indexing.map((i) => ({ i, rs: js.filter((j) => j.indexing === i.id) }));
       shown.filter((x) => x.rs.length).forEach(({ i, rs }) => {
         subs.add(out.length);
-        out.push([`${i.name} — ${rs.length} article${rs.length > 1 ? 's' : ''} (${pct(rs.length, js.length)})`, '', '', '', '']);
-        rs.forEach((j) => out.push([j.title, authorNames(db, j), unitLabel(db, j), j.journal, j.yearPublished]));
+        out.push([`${i.name} — ${rs.length} article${rs.length > 1 ? 's' : ''} (${pct(rs.length, js.length)})`, '', '', '', '', '']);
+        rs.forEach((j) => out.push([j.title, authorNames(db, j), unitLabel(db, j), j.journal, journalTypeText(db, j), j.yearPublished]));
       });
-      return { head: ['Article', 'Authors', 'College', 'Journal', 'Year published'], rows: out, subs, totals: ['TOTAL', '', '', '', `${js.length} articles`],
-        chart: js.length ? { type: 'doughnut', summary: `Donut chart of journals by index: ${shown.map(({ i, rs }) => `${i.name} ${rs.length}`).join(', ')}`,
+      return { head: ['Article', 'Authors', UNIT.one, 'Journal', 'Journal Type', 'Year published'], rows: out, subs, totals: ['TOTAL', '', '', '', '', `${js.length} articles`],
+        chart: js.length ? { type: 'doughnut', summary: `Donut chart of journals by type: ${shown.map(({ i, rs }) => `${i.name} ${rs.length}`).join(', ')}`,
           data: { labels: shown.map(({ i }) => i.name), datasets: [{ data: shown.map(({ rs }) => rs.length), backgroundColor: shown.map(({ i }) => i.color), borderWidth: 2, borderColor: '#fff' }] },
           options: { cutout: '62%', plugins: { legend: { display: true, position: 'right' } } } } : null };
     } },
@@ -128,6 +129,20 @@ const REPORTS = [
       }));
       return { head: ['Academic Year', 'Semester', ...types.map((t) => t.label), 'Total'], rows: out, totals: ['TOTAL', '', ...types.map((t) => byType(rows, t.id)), rows.length],
         chart: lines.length ? { type: 'bar', summary: `Bar chart of outputs per semester: ${lines.map(([l, n]) => `${l} ${n}`).join(', ')}`, data: { labels: lines.map(([l]) => l), datasets: [{ data: lines.map(([, n]) => n), backgroundColor: '#1F3A93', borderRadius: 4 }] } } : null };
+    } },
+  { id: 'agenda', code: 'Research Agenda', label: 'Research Agenda & Sustainability', desc: 'Outputs per Research Agenda, with the Sustainability Yes / No flag.',
+    build({ db, rows, types }) {
+      const lines = AGENDA_OPTIONS.map((a) => ({ a, rs: rows.filter((r) => agendaOf(r).agenda === a.id) })).filter((l) => l.rs.length).sort((x, y) => y.rs.length - x.rs.length);
+      const yes = (rs) => count(rs, (r) => agendaOf(r).sustainable);
+      return {
+        head: ['Research Agenda', ...types.map((t) => t.label), 'Total', 'Sustainability: Yes', 'Sustainability: No'],
+        rows: lines.map((l) => [l.a.label, ...types.map((t) => byType(l.rs, t.id)), l.rs.length, yes(l.rs), l.rs.length - yes(l.rs)]),
+        totals: ['TOTAL', ...types.map((t) => byType(rows, t.id)), rows.length, yes(rows), rows.length - yes(rows)],
+        chart: lines.length ? { type: 'doughnut', summary: `Donut chart of outputs per Research Agenda: ${lines.map((l) => `${l.a.label} ${l.rs.length}`).join(', ')}`,
+          data: { labels: lines.map((l) => l.a.label), datasets: [{ data: lines.map((l) => l.rs.length), backgroundColor: lines.map((l) => l.a.color), borderWidth: 2, borderColor: '#fff' }] },
+          options: { cutout: '55%', plugins: { legend: { display: true, position: 'right' } } } } : null,
+        note: 'Agenda tags are assigned automatically from the title, abstract and keywords; the Research Office Administrator can correct a tag on the record page.',
+      };
     } },
   { id: 'trend', code: 'R-11', label: 'Yearly Trend', desc: 'Output counts across academic years with year-over-year change.', ignoreYear: true,
     build({ db, rows, types }) {
@@ -161,22 +176,23 @@ function ReportScreen({ id }) {
   const { db } = state;
   const user = getUser(state);
   const nav = useNavigate();
-  const [sf, setSf] = useSessionState('plm-report-filters', { year: db.settings.activeYear, semester: '', college: '' });
+  const [sf, setSf] = useSessionState('plm-report-filters', { year: db.settings.activeYear, semester: '', college: '', agenda: '', sustain: '' });
   const [b, setB] = useState({ type: 'all', cols: ['id', 'title', 'authors', 'unit', 'year', 'semester'], groupBy: '', funded: '', indexing: '' });
   const scoped = user.role === 'coordinator';
   const types = visibleTypes(user);
   const report = REPORTS.find((r) => r.id === id);
   const college = scoped ? user.college : sf.college;
 
-  const base = useMemo(() => officialOnly(db, visibleRecords(db, user)), [db, user]);
-  const rows = useMemo(() => applyFilters(db, base, { year: report?.ignoreYear ? '' : sf.year, semester: sf.semester, college }), [db, base, sf, college, report]);
+  const base = useMemo(() => visibleRecords(db, user), [db, user]);
+  const rows = useMemo(() => applyFilters(db, base, { year: report?.ignoreYear ? '' : sf.year, semester: sf.semester, college })
+    .filter((r) => (!sf.agenda || agendaOf(r).agenda === sf.agenda) && (!sf.sustain || (sf.sustain === 'yes') === agendaOf(r).sustainable)), [db, base, sf, college, report]);
 
   const built = useMemo(() => {
     if (report) return report.build({ db, rows, base, user, types });
     // Custom builder
     let rs = rows.filter((r) => (b.type === 'all' || r.type === b.type) && (!b.funded || (TYPES[r.type].funding && (b.funded === 'yes') === !!r.funded)) && (!b.indexing || r.indexing === b.indexing));
     const keys = (b.cols.length ? b.cols : ['title']).filter((k) => TYPE_COLUMNS[b.type].includes(k));
-    const gKey = { unit: (r) => unitLabel(db, r), year: (r) => r.year, semester: (r) => semesterName(db, r.semester), type: (r) => TYPES[r.type].label, indexing: (r) => nameOf(db, 'indexing', r.indexing), status: (r) => STATUS[r.status].label }[b.groupBy];
+    const gKey = { unit: (r) => unitLabel(db, r), year: (r) => r.year, semester: (r) => semesterName(db, r.semester), type: (r) => TYPES[r.type].label, indexing: (r) => nameOf(db, 'indexing', r.indexing), agenda: (r) => agendaLabel(agendaOf(r).agenda), sustainability: (r) => `Sustainability: ${agendaOf(r).sustainable ? 'Yes' : 'No'}` }[b.groupBy];
     const out = []; const subs = new Set();
     if (gKey) {
       const groups = [...new Set(rs.map(gKey))].sort();
@@ -186,7 +202,7 @@ function ReportScreen({ id }) {
   }, [report, rows, base, db, user, b]);
 
   const title = report ? report.label : 'Custom Report';
-  const filters = [!report?.ignoreYear && sf.year && `AY ${sf.year}`, sf.semester && semesterName(db, sf.semester), college && nameOf(db, 'colleges', college, 'abbr'), id === 'custom' && b.type !== 'all' && TYPES[b.type].label].filter(Boolean);
+  const filters = [!report?.ignoreYear && sf.year && `AY ${sf.year}`, sf.semester && semesterName(db, sf.semester), college && nameOf(db, 'colleges', college, 'abbr'), sf.agenda && agendaLabel(sf.agenda), sf.sustain && `Sustainability: ${sf.sustain === 'yes' ? 'Yes' : 'No'}`, id === 'custom' && b.type !== 'all' && TYPES[b.type].label].filter(Boolean);
   const spec = () => ({ title, filters, head: built.head, rows: built.rows, totals: built.totals });
   const empty = built.rows.length === 0;
 
@@ -213,8 +229,10 @@ function ReportScreen({ id }) {
             <Icon name="filter" size={14} color="#5C6B7A" /><span style={{ fontSize: 13, fontWeight: 500, color: '#5C6B7A' }}>Filters:</span>
             <FilterSelect label="Academic year" value={report?.ignoreYear ? '' : sf.year} onChange={(v) => setSf({ year: v })} placeholder="All years" options={db.academicYears.map((y) => y.label)} style={report?.ignoreYear ? { opacity: 0.5 } : {}} />
             <FilterSelect label="Semester" value={sf.semester} onChange={(v) => setSf({ semester: v })} placeholder="All semesters" options={db.semesters.map((s) => ({ value: s.id, label: s.name }))} />
-            {scoped ? <FilterSelect label="College" value={college} onChange={() => {}} placeholder="" options={[{ value: college, label: nameOf(db, 'colleges', college, 'abbr') }]} style={{ background: '#F7F8FA' }} />
-              : <FilterSelect label="College" value={sf.college} onChange={(v) => setSf({ college: v })} placeholder="All colleges" options={db.colleges.map((c) => ({ value: c.id, label: c.abbr }))} />}
+            {scoped ? <FilterSelect label={UNIT.one} value={college} onChange={() => {}} placeholder="" options={[{ value: college, label: nameOf(db, 'colleges', college, 'abbr') }]} style={{ background: '#F7F8FA' }} />
+              : <FilterSelect label={UNIT.one} value={sf.college} onChange={(v) => setSf({ college: v })} placeholder={`All ${UNIT.lowerMany}`} options={db.colleges.map((c) => ({ value: c.id, label: c.abbr }))} />}
+            <FilterSelect label="Research Agenda" value={sf.agenda} onChange={(v) => setSf({ agenda: v })} placeholder="All research agendas" options={AGENDA_OPTIONS.map((a) => ({ value: a.id, label: a.label }))} />
+            <FilterSelect label="Sustainability" value={sf.sustain} onChange={(v) => setSf({ sustain: v })} placeholder="Sustainability: any" options={[{ value: 'yes', label: 'Sustainability: Yes' }, { value: 'no', label: 'Sustainability: No' }]} />
             <span style={{ marginLeft: 'auto', fontSize: 13, color: '#5C6B7A' }}><strong style={{ color: '#1F2933' }}>{rows.length}</strong> record{rows.length === 1 ? '' : 's'} match</span>
           </div>
 
@@ -227,7 +245,7 @@ function ReportScreen({ id }) {
               <span style={{ fontSize: 15, fontWeight: 600 }}>{title}</span>
               <span style={{ fontSize: 13, color: '#5C6B7A' }}>{filters.join(' · ') || 'All academic years'}</span>
             </div>
-            {empty ? <EmptyState icon="bar-chart" title="No data for these filters" desc="Change the filters above to see results." action={<Btn variant="secondary" onClick={() => { setSf({ year: '', semester: '', college: '' }); }}>Clear filters</Btn>} />
+            {empty ? <EmptyState icon="bar-chart" title="No data for these filters" desc="Change the filters above to see results." action={<Btn variant="secondary" onClick={() => { setSf({ year: '', semester: '', college: '', agenda: '', sustain: '' }); }}>Clear filters</Btn>} />
               : <div className="tbl-wrap"><table className="tbl">
                 <thead><tr>{built.head.map((h, i) => <th key={i} className={i > 0 && typeof built.rows[0]?.[i] === 'number' ? 'num' : ''}>{h}</th>)}</tr></thead>
                 <tbody>
@@ -252,9 +270,9 @@ function Builder({ b, setB, db, types }) {
       <CardTitle title="Build your report" sub="Pick the record type, choose columns, optionally group, and filter. The preview below updates instantly." />
       <div className="form-grid" style={{ marginBottom: 16 }}>
         <FormField label="Record type"><Select value={b.type} onChange={changeType} options={[{ value: 'all', label: 'All record types' }, ...types.map((x) => ({ value: x.id, label: x.label }))]} /></FormField>
-        <FormField label="Group by"><Select value={b.groupBy} onChange={(v) => setB({ ...b, groupBy: v })} placeholder="No grouping" options={[{ value: 'unit', label: 'College / Office' }, { value: 'year', label: 'Academic year' }, { value: 'semester', label: 'Semester' }, ...(b.type === 'all' ? [{ value: 'type', label: 'Record type' }] : []), ...(b.type === 'published-journals' ? [{ value: 'indexing', label: 'Indexing' }] : []), { value: 'status', label: 'Status' }]} /></FormField>
+        <FormField label="Group by"><Select value={b.groupBy} onChange={(v) => setB({ ...b, groupBy: v })} placeholder="No grouping" options={[{ value: 'unit', label: `${UNIT.one} / Office` }, { value: 'year', label: 'Academic year' }, { value: 'semester', label: 'Semester' }, ...(b.type === 'all' ? [{ value: 'type', label: 'Record type' }] : []), ...(b.type === 'published-journals' ? [{ value: 'indexing', label: 'Journal Type' }] : []), { value: 'agenda', label: 'Research Agenda' }, { value: 'sustainability', label: 'Sustainability (Yes / No)' }]} /></FormField>
         {t?.funding && <FormField label="Funding"><Select value={b.funded} onChange={(v) => setB({ ...b, funded: v })} placeholder="Any" options={[{ value: 'yes', label: 'Funded only' }, { value: 'no', label: 'Unfunded only' }]} /></FormField>}
-        {t?.journal && <FormField label="Indexing"><Select value={b.indexing} onChange={(v) => setB({ ...b, indexing: v })} placeholder="Any index" options={db.indexing.map((i) => ({ value: i.id, label: i.name }))} /></FormField>}
+        {t?.journal && <FormField label="Journal Type"><Select value={b.indexing} onChange={(v) => setB({ ...b, indexing: v })} placeholder="Any journal type" options={db.indexing.map((i) => ({ value: i.id, label: i.name }))} /></FormField>}
       </div>
       <fieldset style={{ border: 'none' }}>
         <legend style={{ fontSize: 13, fontWeight: 500, marginBottom: 8 }}>Columns</legend>

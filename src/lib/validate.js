@@ -1,6 +1,7 @@
 // Form validation (Documentation §8.3). Returns { field: message }; empty object = valid.
-import { MASTERS, metaOf } from '../schema.js';
+import { MASTERS, PROGRAM, UNIT, metaOf } from '../schema.js';
 import { parseDriveLink } from './drive.js';
+import { ABSTRACT_MAX_WORDS, ABSTRACT_MIN_WORDS, EMAIL_RE, KEYWORDS_MAX, KEYWORD_MAX_LENGTH, splitKeywords, wordCount } from './text.js';
 
 const ISSN = /^\d{4}-\d{3}[\dXx]$/;
 const DOI = /^10\.\d{4,9}\/\S+$/;
@@ -16,16 +17,30 @@ export function validateRecord(rec, db) {
   else if (title.length < 10) e.title = 'Title must be at least 10 characters.';
   else if (db.records.some((r) => r.type === rec.type && r.id !== rec.id && r.title.trim().toLowerCase() === title.toLowerCase())) e.title = 'A record with this title already exists.';
 
-  if (t.unit === 'office' ? !rec.office : !rec.college) e[t.unit] = `${t.unit === 'office' ? 'Office' : 'College'} is required.`;
+  if (t.unit === 'office' ? !rec.office : !rec.college) e[t.unit] = `${t.unit === 'office' ? 'Office' : UNIT.one} is required.`;
   if (!rec.authors.length) e.authors = `Select the lead ${t.noun}.`;
+  rec.authors.forEach((id) => { const h = rec.honorifics?.[id]; if (h?.sel === 'Other' && !h.other?.trim()) e.honorifics = 'Type the title for each author who uses “Other”, or pick one from the list.'; else if (h?.sel === 'Other' && h.other.trim().length > 12) e.honorifics = 'A custom title can be at most 12 characters.'; });
+
+  // Rev 3: contact email (the Acknowledgement Letter goes here) the abstract (250–300 words) and 1–10 keywords.
+  const email = (rec.email || '').trim();
+  if (!email) e.email = 'Email address is required: the Acknowledgement Letter is sent here.';
+  else if (!EMAIL_RE.test(email)) e.email = 'Enter a valid email address, e.g. name@example.com.';
+  const words = wordCount(rec.abstract);
+  if (!words) e.abstract = 'Abstract is required.';
+  else if (words < ABSTRACT_MIN_WORDS) e.abstract = `The abstract has ${words} words. It must be at least ${ABSTRACT_MIN_WORDS} words. Please add ${ABSTRACT_MIN_WORDS - words} more.`;
+  else if (words > ABSTRACT_MAX_WORDS) e.abstract = `The abstract has ${words} words. It must not be longer than ${ABSTRACT_MAX_WORDS} words. Please shorten it by ${words - ABSTRACT_MAX_WORDS}.`;
+  const keywords = splitKeywords(rec.keywords);
+  if (!keywords.length) e.keywords = 'Add at least one keyword.';
+  else if (keywords.length > KEYWORDS_MAX) e.keywords = `A paper can have at most ${KEYWORDS_MAX} keywords. Please remove ${keywords.length - KEYWORDS_MAX}.`;
+  else if (keywords.some((k) => k.length > KEYWORD_MAX_LENGTH)) e.keywords = `Each keyword can be at most ${KEYWORD_MAX_LENGTH} characters.`;
   if (!rec.year) e.year = 'Academic year is required.';
   if (!rec.semester) e.semester = 'Semester is required.';
 
   if (rec.driveLink) { const d = parseDriveLink(rec.driveLink); if (!d.ok) e.driveLink = d.error; }
   if (t.funding && rec.funded && !rec.fundingAgency) e.fundingAgency = 'Funding agency is required when the research is funded.';
   if (t.course) {
-    if (!rec.course) e.course = 'Course is required.';
-    else if (db.courses.find((c) => c.id === rec.course)?.college !== rec.college) e.course = 'The course must belong to the selected college.';
+    if (!rec.course) e.course = `${PROGRAM} is required.`;
+    else if (db.courses.find((c) => c.id === rec.course)?.college !== rec.college) e.course = `The ${PROGRAM.toLowerCase()} must belong to the selected ${UNIT.lower}.`;
   }
   if (t.event) {
     if (!rec.event.trim()) e.event = 'Event title is required.';
@@ -40,7 +55,8 @@ export function validateRecord(rec, db) {
     else if (!Number.isInteger(y) || y < 2000 || y > new Date().getFullYear()) e.yearPublished = `Enter a four-digit year between 2000 and ${new Date().getFullYear()}.`;
     if (rec.issn && !ISSN.test(rec.issn.trim())) e.issn = 'ISSN must look like 1234-567X.';
     if (rec.doi && !DOI.test(normalizeDoi(rec.doi))) e.doi = 'Enter a valid DOI, e.g. 10.1234/abcd.5678.';
-    if (!rec.indexing) e.indexing = 'Indexing category is required.';
+    if (!rec.indexing) e.indexing = 'Journal type is required.';
+    else if (rec.indexing === 'others' && !(rec.journalTypeOther || '').trim()) e.journalTypeOther = 'Please specify the journal type.';
   }
   return e;
 }
@@ -64,7 +80,7 @@ export const validateUser = (form, db) => {
   const e = {};
   if (!form.name.trim()) e.name = 'Full name is required.';
   if (!form.email.trim()) e.email = 'Email is required.';
-  else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) e.email = 'Enter a valid email address.';
+  else if (!EMAIL_RE.test(form.email.trim())) e.email = 'Enter a valid email address.';
   if (!form.id || form.password !== undefined) {
     const p = form.password || '';
     if (!form.id && !p) e.password = 'Password is required.';

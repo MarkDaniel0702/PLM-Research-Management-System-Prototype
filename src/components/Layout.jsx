@@ -2,10 +2,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Navigate, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { Icon, useToast } from './ui.jsx';
-import { getState, getUser, logout, touch, useStore } from '../store.js';
-import { FEEDBACK_URL, MASTERS, ROLES, TYPES } from '../schema.js';
-import { canApprove, canAudit, canReports, canRoute, isAdmin, isContributor, visibleTypes } from '../perm.js';
-import { timeAgo, visibleRecords } from '../lib/data.js';
+import { getState, getUser, logout, refresh, touch, useStore } from '../store.js';
+import { FEEDBACK_URL, MASTERS, ROLES, TYPES, UNIT } from '../schema.js';
+import { canAudit, canReports, canRoute, isAdmin, isContributor, visibleTypes } from '../perm.js';
+import { fmtDate, timeAgo, visibleRecords } from '../lib/data.js';
 
 // Faculty / Student / Employee only submit their own research and follow its status: no reports, search or admin.
 const NAV = (u) => (isContributor(u) ? [
@@ -19,12 +19,12 @@ const NAV = (u) => (isContributor(u) ? [
     { to: '/repository', label: 'Repository Search', icon: 'search' },
   ] },
   { group: 'System', items: [
-    ...(isAdmin(u) ? [{ to: '/maintenance', label: 'Maintenance', icon: 'settings' }] : []),
+    ...(isAdmin(u) ? [{ to: '/maintenance', label: 'Maintenance', icon: 'settings' }, { to: '/courses', label: UNIT.many, icon: 'layers' }] : []),
     ...(canAudit(u) || isAdmin(u) ? [{ to: isAdmin(u) ? '/admin' : '/admin/audit', match: '/admin', label: 'Administration', icon: 'shield' }] : []),
   ] },
 ]).filter((g) => g.items.length);
 
-const initials = (name) => name.replace(/^(Dr|Prof|Atty|Mr|Ms)\.\s*/, '').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
+const initials = (name) => name.replace(/^(Dr|Prof|Atty|Engr|Mr|Ms|Mrs|Ar)\.\s*/, '').split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase();
 
 function Sidebar({ user, collapsed, open, onNavigate }) {
   const { pathname } = useLocation();
@@ -70,6 +70,7 @@ function Sidebar({ user, collapsed, open, onNavigate }) {
             <div style={{ flex: 1, overflow: 'hidden' }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: 'rgba(255,255,255,0.92)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{user.name}</div>
               <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{ROLES[user.role].label}</div>
+              {user.actingFor && <div style={{ fontSize: 10.5, fontWeight: 700, color: '#C8A12A', letterSpacing: '0.04em', textTransform: 'uppercase' }}>Acting as delegate</div>}
             </div>
           </>}
           <button type="button" onClick={() => logout()} title="Sign out" aria-label="Sign out" style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 4, display: 'flex' }}><Icon name="logout" size={15} color="rgba(255,255,255,0.7)" /></button>
@@ -93,8 +94,9 @@ function crumbsFor(path, db, user) {
   }
   if (a === 'reports') return [{ label: 'Analytics' }, { label: 'Reports & Analytics' }];
   if (a === 'repository') return [{ label: 'Analytics' }, { label: 'Repository Search' }];
+  if (a === 'courses') return [{ label: 'System' }, { label: UNIT.many }];
   if (a === 'maintenance') return [{ label: 'System' }, { label: 'Maintenance', to: '/maintenance' }, ...(MASTERS[b] ? [{ label: MASTERS[b].title }] : [])];
-  if (a === 'admin') return [{ label: 'System' }, { label: 'Administration' }, { label: { users: 'Users & Roles', audit: 'Audit Log', settings: 'System Settings' }[b] || '' }].filter((x) => x.label);
+  if (a === 'admin') return [{ label: 'System' }, { label: 'Administration' }, { label: { users: 'Users & Roles', delegation: 'Leave Delegation', emails: 'Email Log', keywords: 'Keyword Library', audit: 'Audit Log', settings: 'System Settings' }[b] || '' }].filter((x) => x.label);
   return [a === 'dashboard' ? { label: dash } : home];
 }
 
@@ -106,32 +108,31 @@ function Bell({ user, db }) {
     document.addEventListener('mousedown', h);
     return () => document.removeEventListener('mousedown', h);
   }, []);
+  // Contributors: the Acknowledgement Letters emailed to them. Everyone else: the latest uploads by other people in their scope.
   const items = useMemo(() => {
     const mine = visibleRecords(db, user);
-    if (isContributor(user)) { // status updates made by a reviewer on my submissions (newest first)
-      const text = { review: 'Now under review', approved: 'Approved', rejected: 'Rejected' };
-      return mine.filter((r) => r.updatedBy !== user.id && r.status !== 'pending').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 10)
-        .map((r) => ({ r, text: r.status === 'rejected' ? `Rejected: ${r.returnReason}` : text[r.status], alert: r.status === 'rejected' }));
+    if (isContributor(user)) {
+      const ids = new Map(mine.map((r) => [r.id, r]));
+      return db.emails.filter((e) => ids.has(e.recordId)).slice(0, 10).map((e) => ({ r: ids.get(e.recordId), text: `Acknowledgement Letter ${e.controlNo} emailed`, ts: e.sentAt }));
     }
-    return mine.filter((r) => canApprove(db, user, r)).map((r) => ({ r, text: r.status === 'review' ? 'Under review — decision needed' : 'Awaiting review', alert: true }));
+    return mine.filter((r) => r.createdBy !== user.id).sort((x, y) => y.createdAt.localeCompare(x.createdAt)).slice(0, 8).map((r) => ({ r, text: `Uploaded · ${r.controlNo}`, ts: r.createdAt }));
   }, [db, user]);
   return (
     <div ref={ref} style={{ position: 'relative' }}>
-      <button type="button" className="btn" onClick={() => setOpen(!open)} aria-label={`Notifications${items.length ? `, ${items.length}` : ''}`} aria-expanded={open}
+      <button type="button" className="btn" onClick={() => setOpen(!open)} aria-label="Notifications" aria-expanded={open}
         style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 7, position: 'relative', borderRadius: 6, display: 'flex' }}>
         <Icon name="bell" size={18} color="#5C6B7A" />
-        {items.filter((i) => i.alert).length > 0 && <span style={{ position: 'absolute', top: 3, right: 3, minWidth: 15, height: 15, padding: '0 3px', background: '#9B1B1B', borderRadius: 8, border: '1.5px solid #fff', color: '#fff', fontSize: 9, fontWeight: 700, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{items.filter((i) => i.alert).length}</span>}
       </button>
       {open && (
         <div style={{ position: 'absolute', right: 0, top: 'calc(100% + 6px)', width: 'min(340px, 92vw)', background: '#fff', border: '1px solid #D9DEE4', borderRadius: 8, boxShadow: '0 8px 28px rgba(0,0,0,.14)', zIndex: 300 }}>
           <div style={{ padding: '12px 16px', borderBottom: '1px solid #F0F2F4', fontWeight: 600, fontSize: 14 }}>Notifications</div>
           <div style={{ maxHeight: 320, overflowY: 'auto' }}>
-            {items.length === 0 && <div style={{ padding: 20, fontSize: 13.5, color: '#5C6B7A', textAlign: 'center' }}>{isContributor(user) ? 'No status updates yet.' : 'You’re all caught up.'}</div>}
-            {items.map(({ r, text }) => (
+            {items.length === 0 && <div style={{ padding: 20, fontSize: 13.5, color: '#5C6B7A', textAlign: 'center' }}>{isContributor(user) ? 'No Acknowledgement Letters yet.' : 'No recent uploads.'}</div>}
+            {items.map(({ r, text, ts }) => (
               <Link key={r.id} to={`/records/${r.type}/${r.id}`} onClick={() => setOpen(false)} style={{ display: 'block', padding: '10px 16px', borderBottom: '1px solid #F7F8FA', textDecoration: 'none', color: 'inherit' }}>
                 <div style={{ fontSize: 13.5, fontWeight: 500, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{r.title}</div>
                 <div style={{ fontSize: 12, color: '#5C6B7A' }}>{TYPES[r.type].label} · {text}</div>
-                <div style={{ fontSize: 11.5, color: '#9CA3AF' }}>{timeAgo(r.updatedAt)}</div>
+                <div style={{ fontSize: 11.5, color: '#6B7280' }}>{timeAgo(ts)}</div>
               </Link>
             ))}
           </div>
@@ -164,6 +165,7 @@ function UserMenu({ user }) {
           <div style={{ padding: '14px 16px', borderBottom: '1px solid #F0F2F4' }}>
             <div style={{ fontWeight: 600, fontSize: 14 }}>{user.name}</div>
             <div style={{ fontSize: 12.5, color: '#5C6B7A' }}>{ROLES[user.role].label}</div>
+            {user.actingFor && <div style={{ fontSize: 12, color: '#7A5110', background: '#FEF3E2', borderRadius: 4, padding: '2px 6px', marginTop: 4, display: 'inline-block' }}>Acting as delegate for {user.actingFor.name}</div>}
             <div style={{ fontSize: 12.5, color: '#5C6B7A' }}>{user.email}</div>
           </div>
           <button type="button" onClick={() => logout()} style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', padding: '11px 16px', background: 'none', border: 'none', cursor: 'pointer', fontSize: 14, color: '#9B1B1B', textAlign: 'left' }}>
@@ -194,6 +196,13 @@ export default function Shell() {
   const mainRef = useRef(null);
 
   useEffect(() => { setMobileOpen(false); mainRef.current?.scrollTo(0, 0); }, [pathname]);
+
+  // Delegation starts and ends by date, so re-check now and then: when it flips, every screen re-renders with the new permissions.
+  useEffect(() => {
+    let key = getUser()?.actingFor?.delegationId || '';
+    const t = setInterval(() => { const k = getUser()?.actingFor?.delegationId || ''; if (k !== key) { key = k; refresh(); } }, 15000);
+    return () => clearInterval(t);
+  }, []);
 
   // Idle-session expiry (FR-05): activity refreshes the timer; checked every 30 s.
   useEffect(() => {
@@ -247,6 +256,11 @@ export default function Shell() {
           <Bell user={user} db={db} />
           <UserMenu user={user} />
         </header>
+        {user.actingFor && (
+          <div role="status" style={{ background: '#FEF3E2', borderBottom: '1px solid #B7791F55', padding: '9px 24px', fontSize: 13.5, color: '#7A5110', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', flexShrink: 0 }}>
+            <Icon name="key" size={15} color="#B7791F" /><strong>Acting as delegate</strong> for {user.actingFor.name}: administrator access until the end of {fmtDate(user.actingFor.until)}. Your actions are recorded in the audit log.
+          </div>
+        )}
         <main ref={mainRef} style={{ flex: 1, overflowY: 'auto', background: '#F7F8FA' }}><Outlet /></main>
       </div>
     </div>

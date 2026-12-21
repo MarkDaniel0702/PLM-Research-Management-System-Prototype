@@ -5,13 +5,15 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Badge, Btn, Card, EmptyState, FormField, Icon, IndexBadge, PageHeader, Select } from '../components/ui.jsx';
 import ExportMenu from '../components/ExportMenu.jsx';
 import { getUser, useStore } from '../store.js';
-import { STATUS, TYPE_LIST, TYPES } from '../schema.js';
+import { TYPE_LIST, TYPES, UNIT } from '../schema.js';
+import { AgendaBadge } from '../components/Agenda.jsx';
+import { AGENDA_OPTIONS, agendaLabel, agendaOf } from '../lib/agenda.js';
 import { canReports, canSeeDrive, recordCollege, visibleTypes } from '../perm.js';
-import { authorNames, byId, indexOf, matchesQuery, nameOf, semesterName, unitLabel, visibleRecords } from '../lib/data.js';
+import { authorNames, fullName, indexOf, matchesQuery, nameOf, semesterName, unitLabel, visibleRecords } from '../lib/data.js';
 import { tableFor } from '../lib/columns.js';
 
 const SORTS = { relevance: 'Most relevant', newest: 'Newest first', oldest: 'Oldest first', title: 'Title A–Z' };
-const FACETS = ['type', 'college', 'year', 'semester', 'author', 'index'];
+const FACETS = ['type', 'college', 'year', 'semester', 'author', 'index', 'agenda', 'sustain'];
 const PREVIEW = 5;
 
 export default function Repository() {
@@ -41,22 +43,24 @@ export default function Repository() {
     const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
     const score = (r) => terms.reduce((s, t) => s + (r.title.toLowerCase().includes(t) ? 3 : 0) + (authorNames(db, r).toLowerCase().includes(t) ? 2 : 0) + 1, 0);
     const rs = all.filter((r) => matchesQuery(db, r, q) && (!f.type || r.type === f.type) && (!f.college || recordCollege(db, r) === f.college) && (!f.year || r.year === f.year)
-      && (!f.semester || r.semester === f.semester) && (!f.author || r.authors.includes(f.author)) && (!f.index || r.indexing === f.index));
+      && (!f.semester || r.semester === f.semester) && (!f.author || r.authors.includes(f.author)) && (!f.index || r.indexing === f.index)
+      && (!f.agenda || agendaOf(r).agenda === f.agenda) && (!f.sustain || (f.sustain === 'yes') === agendaOf(r).sustainable));
     return rs.map((r) => ({ r, s: score(r) })).sort((a, b) => (sort === 'title' ? a.r.title.localeCompare(b.r.title) : sort === 'oldest' ? a.r.createdAt.localeCompare(b.r.createdAt)
       : sort === 'newest' ? b.r.createdAt.localeCompare(a.r.createdAt) : b.s - a.s || b.r.createdAt.localeCompare(a.r.createdAt))).map((x) => x.r);
-  }, [all, db, q, f.type, f.college, f.year, f.semester, f.author, f.index, sort, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [all, db, q, f.type, f.college, f.year, f.semester, f.author, f.index, f.agenda, f.sustain, sort, active]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const groups = TYPE_LIST.map((t) => ({ t, rows: results.filter((r) => r.type === t.id) })).filter((g) => g.rows.length);
   const submit = (e) => { e.preventDefault(); setP({ q: draft.trim() }); };
   const clear = () => { setDraft(''); setParams({}); setOpen({}); };
-  const exportSpec = () => ({ title: `Repository search${q ? `: ${q}` : ''}`, filters: [q && `Keyword “${q}”`, f.type && TYPES[f.type].label, f.college && nameOf(db, 'colleges', f.college, 'abbr'), f.year && `AY ${f.year}`].filter(Boolean), ...tableFor(db, 'all', results) });
+  const exportSpec = () => ({ title: `Repository search${q ? `: ${q}` : ''}`, filters: [q && `Keyword “${q}”`, f.type && TYPES[f.type].label, f.college && nameOf(db, 'colleges', f.college, 'abbr'), f.year && `AY ${f.year}`, f.agenda && agendaLabel(f.agenda)].filter(Boolean), ...tableFor(db, 'all', results) });
 
   // Browse mode (no keyword, no filter): counts by type / college / year / index that open a filtered listing
   const browse = useMemo(() => ({
     Type: TYPE_LIST.map((t) => ({ k: 'type', v: t.id, label: t.label, n: all.filter((r) => r.type === t.id).length })),
-    College: db.colleges.map((c) => ({ k: 'college', v: c.id, label: c.abbr, n: all.filter((r) => recordCollege(db, r) === c.id).length })),
+    [UNIT.one]: db.colleges.map((c) => ({ k: 'college', v: c.id, label: c.abbr, n: all.filter((r) => recordCollege(db, r) === c.id).length })),
+    'Research Agenda': AGENDA_OPTIONS.map((a) => ({ k: 'agenda', v: a.id, label: a.label, n: all.filter((r) => agendaOf(r).agenda === a.id).length })),
     'Academic year': db.academicYears.map((y) => ({ k: 'year', v: y.label, label: y.label, n: all.filter((r) => r.year === y.label).length })),
-    Indexing: db.indexing.map((i) => ({ k: 'index', v: i.id, label: i.name, n: all.filter((r) => r.indexing === i.id).length })),
+    'Journal type': db.indexing.map((i) => ({ k: 'index', v: i.id, label: i.name, n: all.filter((r) => r.indexing === i.id).length })),
   }), [all, db]);
 
   return (
@@ -67,7 +71,7 @@ export default function Repository() {
       <form onSubmit={submit} role="search" style={{ background: '#fff', border: '1px solid #D9DEE4', borderRadius: 8, padding: '18px 20px', marginBottom: 18, display: 'flex', gap: 10, flexWrap: 'wrap' }}>
         <div style={{ position: 'relative', flex: '1 1 260px' }}>
           <Icon name="search" size={18} color="#9CA3AF" style={{ position: 'absolute', left: 14, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
-          <input className="field" value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Search the repository" placeholder="Search by title, author, college, journal, event or keyword…"
+          <input className="field" value={draft} onChange={(e) => setDraft(e.target.value)} aria-label="Search the repository" placeholder={`Search by title, author, ${UNIT.lower}, journal, event or keyword…`}
             style={{ width: '100%', padding: '11px 14px 11px 42px', border: '1.5px solid #D9DEE4', borderRadius: 6, fontSize: 15 }} />
         </div>
         <Btn type="submit" size="lg">Search</Btn>
@@ -81,11 +85,13 @@ export default function Repository() {
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <FormField label="Record type"><Select value={f.type} onChange={(v) => setP({ type: v })} placeholder="All types" options={visibleTypes(user).map((t) => ({ value: t.id, label: t.label }))} /></FormField>
-            {user.role !== 'coordinator' && <FormField label="College"><Select value={f.college} onChange={(v) => setP({ college: v })} placeholder="All colleges" options={db.colleges.map((c) => ({ value: c.id, label: c.abbr }))} /></FormField>}
+            {user.role !== 'coordinator' && <FormField label={UNIT.one}><Select value={f.college} onChange={(v) => setP({ college: v })} placeholder={`All ${UNIT.lowerMany}`} options={db.colleges.map((c) => ({ value: c.id, label: c.abbr }))} /></FormField>}
             <FormField label="Academic year"><Select value={f.year} onChange={(v) => setP({ year: v })} placeholder="All years" options={db.academicYears.map((y) => y.label)} /></FormField>
             <FormField label="Semester"><Select value={f.semester} onChange={(v) => setP({ semester: v })} placeholder="All semesters" options={db.semesters.map((s) => ({ value: s.id, label: s.name }))} /></FormField>
-            <FormField label="Author"><Select value={f.author} onChange={(v) => setP({ author: v })} placeholder="Any author" options={authorsInScope.map((p) => ({ value: p.id, label: p.name }))} /></FormField>
-            <FormField label="Index (journals)"><Select value={f.index} onChange={(v) => setP({ index: v })} placeholder="Any index" options={db.indexing.map((i) => ({ value: i.id, label: i.name }))} /></FormField>
+            <FormField label="Author"><Select value={f.author} onChange={(v) => setP({ author: v })} placeholder="Any author" options={authorsInScope.map((p) => ({ value: p.id, label: fullName(p) }))} /></FormField>
+            <FormField label="Journal type"><Select value={f.index} onChange={(v) => setP({ index: v })} placeholder="Any journal type" options={db.indexing.map((i) => ({ value: i.id, label: i.name }))} /></FormField>
+            <FormField label="Research Agenda"><Select value={f.agenda} onChange={(v) => setP({ agenda: v })} placeholder="Any agenda" options={AGENDA_OPTIONS.map((a) => ({ value: a.id, label: a.label }))} /></FormField>
+            <FormField label="Sustainability"><Select value={f.sustain} onChange={(v) => setP({ sustain: v })} placeholder="Any" options={[{ value: 'yes', label: 'Yes' }, { value: 'no', label: 'No' }]} /></FormField>
             <FormField label="Sort by"><Select value={sort} onChange={(v) => setP({ sort: v === 'relevance' ? '' : v })} options={Object.entries(SORTS).map(([value, label]) => ({ value, label }))} /></FormField>
           </div>
         </Card>
@@ -133,7 +139,7 @@ export default function Repository() {
                               <span>{authorNames(db, r)}</span><Badge>{unitLabel(db, r)}</Badge><span>{r.year} · {semesterName(db, r.semester)}</span>
                               {r.indexing && <IndexBadge idx={indexOf(db, r.indexing)} />}
                               {canSeeDrive(db, user, r) && r.driveLink && <Badge variant="success">Drive link</Badge>}{r.journal && <em>{r.journal}</em>}{r.event && <span>{r.event}</span>}
-                              {r.status !== 'approved' && <Badge variant={STATUS[r.status].variant}>{STATUS[r.status].label}</Badge>}
+                              <AgendaBadge r={r} />{agendaOf(r).sustainable && <Badge variant="success">Sustainability</Badge>}
                             </div>
                           </div>
                           <Btn variant="link" size="sm" icon="eye" to={`/records/${r.type}/${r.id}`} aria-label={`View ${r.title}`}>View</Btn>

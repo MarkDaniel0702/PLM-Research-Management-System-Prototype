@@ -1,8 +1,6 @@
 // Role → capability rules (see Documentation §4 permissions matrix) and record scoping.
 import { ROLE_KIND, TYPES, TYPE_LIST, metaOf } from './schema.js';
 
-const isApprover = (u) => u.role === 'admin' || u.role === 'coordinator';
-
 // Which college a record belongs to (employee research resolves through the office).
 export const recordCollege = (db, r) => r.college || db.offices.find((o) => o.id === r.office)?.college || null;
 
@@ -23,10 +21,9 @@ export const isOwner = (u, r) => !!u.personId && (r.authors.includes(u.personId)
 
 const inScope = (db, u, r) => u.role !== 'coordinator' || recordCollege(db, r) === u.college;
 
-// Records the user is allowed to see at all (repository, lists, reports, dashboard).
+// Records the user is allowed to see at all (repository, lists, reports, dashboard). There is no approval gate any more.
 export function canSee(db, u, r) {
   if (coordBlocked(u, r)) return false;
-  if (r.status !== 'approved' && !(isApprover(u) && inScope(db, u, r)) && !isOwner(u, r)) return false;
   switch (u.role) {
     case 'admin': case 'auditor': return true;
     case 'coordinator': return inScope(db, u, r);
@@ -36,11 +33,12 @@ export function canSee(db, u, r) {
 
 export const canEdit = (db, u, r) => !coordBlocked(u, r) && canCreateType(u, r.type) && (u.role === 'admin' || (u.role === 'coordinator' ? inScope(db, u, r) : isOwner(u, r)));
 export const canDelete = (db, u, r) => !coordBlocked(u, r) && (u.role === 'admin' || (u.role === 'coordinator' && inScope(db, u, r)));
-export const canApprove = (db, u, r) => !coordBlocked(u, r) && isApprover(u) && inScope(db, u, r) && (r.status === 'pending' || r.status === 'review');
 
 export const canReports = (u) => ['admin', 'coordinator', 'auditor'].includes(u.role);
 export const canAudit = (u) => ['admin', 'coordinator', 'auditor'].includes(u.role);
 export const isAdmin = (u) => u.role === 'admin';
+// A delegate acting for the administrator has admin rights, but cannot manage delegations themselves (see store.getUser).
+export const isRealAdmin = (u) => u.role === 'admin' && !u.actingFor;
 
 // Record types that appear in this user's navigation.
 // Sidebar / dropdown record types per role. Coordinators: faculty and student research side by side, no employee research.
@@ -57,12 +55,9 @@ export function canRoute(u, path) {
   switch (seg) {
     case 'reports': return canReports(u);
     case 'repository': return !isContributor(u);
-    case 'maintenance': return isAdmin(u);
-    case 'admin': return sub === 'audit' ? canAudit(u) : isAdmin(u);
+    case 'maintenance': case 'courses': return isAdmin(u);
+    case 'admin': return sub === 'audit' ? canAudit(u) : sub === 'delegation' ? isRealAdmin(u) : isAdmin(u);
     case 'records': return !TYPES[sub] || visibleTypes(u).some((t) => t.id === sub); // detail pages are filtered by canSee
     default: return true;
   }
 }
-
-// Apply the active setting "official figures only" (dashboard & reports).
-export const officialOnly = (db, rows) => (db.settings.verifiedOnly ? rows.filter((r) => r.status === 'approved') : rows);

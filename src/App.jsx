@@ -12,6 +12,7 @@ import RecordDetail from './pages/RecordDetail.jsx';
 import Reports from './pages/Reports.jsx';
 import Repository from './pages/Repository.jsx';
 import Maintenance from './pages/Maintenance.jsx';
+import Courses from './pages/Courses.jsx';
 import Admin from './pages/Admin.jsx';
 import NotFound from './pages/NotFound.jsx';
 
@@ -38,6 +39,7 @@ export default function App() {
         <Route path="/repository" element={<Repository />} />
         <Route path="/maintenance" element={<Maintenance />} />
         <Route path="/maintenance/:entity" element={<Maintenance />} />
+        <Route path="/courses" element={<Courses />} />
         <Route path="/admin" element={<Admin />} />
         <Route path="/admin/:section" element={<Admin />} />
         <Route path="*" element={<NotFound />} />

@@ -2,7 +2,7 @@
 const ID = /^[A-Za-z0-9_-]{10,}$/;
 const bad = (error) => ({ ok: false, error });
 
-export const DRIVE_HELP = 'Paste the share link of the full research file (Google Drive file, Doc, Sheet or Slides). Set its sharing to “Anyone with the link can view” so reviewers can open it.';
+export const DRIVE_HELP = 'Paste the share link of the full research file (Google Drive file, Doc, Sheet or Slides). Set its sharing to “Anyone with the link can view” so the Research Office can open it.';
 export const DRIVE_FORMAT_ERROR = 'Enter a valid Google Drive or Google Docs link, e.g. https://drive.google.com/file/d/… or https://docs.google.com/document/d/…';
 
 // Returns { ok, id, previewUrl, openUrl, placeholder } or { ok: false, error }. An empty value is { ok: false, empty: true }.

@@ -58,6 +58,11 @@ function printPdf({ title, summary, head, body, hasTotals, user }) {
   ${body.map((r, i) => `<tr${hasTotals && i === body.length - 1 ? ' class="total"' : ''}>${r.map((v) => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}
   </tbody></table></body></html>`;
 
+  return printHtml(html);
+}
+
+// Print a finished HTML document through a hidden iframe ("Save as PDF" in the print dialog). Also used for the Acknowledgement Letter.
+export function printHtml(html) {
   return new Promise((resolve) => {
     const frame = document.createElement('iframe');
     frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
